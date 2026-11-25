@@ -309,16 +309,8 @@ impl Engine {
                     let nodes_searched = nodes_after_mv_search - nodes_before_mv_search;
                     total_nodes_this_depth += nodes_searched;
 
-                    // if aborted, use the partial resutls and skip the whole loop
+                    // if aborted, skip the whole loop, don't update anything
                     if info.get_abort() {
-                        info.stats.nodes = self.shared.nodes.load(Ordering::Relaxed) as usize;
-                        last_complete_info.stats = info.stats;
-                        last_complete_info.seldepth = info.seldepth;
-                        last_complete_info.depth = d;
-                        last_complete_info.pv = self.gen_pv();
-
-                        // last info print if search is aborted midway
-                        on_iteration(&last_complete_info);
                         break 'ids_loop;
                     }
 
