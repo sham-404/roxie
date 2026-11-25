@@ -11,6 +11,18 @@ pub const WK_START_POS: usize = 4;
 pub const BK_START_POS: usize = 60;
 
 pub const MAX_PLY: usize = 128;
+pub const INF: i16 = 27_500;
+pub const MATE: i16 = 27_000;
+pub const MATE_IN_MAX_PLY: i16 = MATE - MAX_PLY as i16;
+
+pub const TB_DTZ_WIN: i16 = MATE_IN_MAX_PLY - 1;
+pub const TB_WIN: i16 = 20_000;
+pub const TB_WIN_IN_MAX_PLY: i16 = TB_WIN - MAX_PLY as i16 - 50;
+
+const _: () = assert!(INF > MATE);
+const _: () = assert!(MATE_IN_MAX_PLY > TB_DTZ_WIN);
+const _: () = assert!(TB_DTZ_WIN > TB_WIN + 50);
+const _: () = assert!(TB_WIN_IN_MAX_PLY > 10_000);
 
 #[rustfmt::skip]
 pub const KING_ATTACKS: [u64; 64] = [

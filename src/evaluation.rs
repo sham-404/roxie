@@ -2,11 +2,10 @@ use std::sync::OnceLock;
 
 use crate::{
     board::Board,
-    r#const::{BLACK, MAX_PLY, WHITE},
+    r#const::{BLACK, MATE_IN_MAX_PLY, WHITE},
     engine::Engine,
     items::Color,
     network::{HL1, NETWORK},
-    search::MATE,
 };
 
 // const SCORE: [i32; 5] = [100, 320, 330, 500, 900];
@@ -120,7 +119,7 @@ pub fn init_pesto_table() {
 }
 
 fn scaled_score_for_50_mv_rule(board: &Board, score: i32) -> i32 {
-    if score.abs() > MATE as i32 - MAX_PLY as i32 {
+    if score.abs() > MATE_IN_MAX_PLY as i32 {
         return score;
     }
 

@@ -1,7 +1,6 @@
 use crate::board::Board;
-use crate::r#const::MAX_PLY;
+use crate::r#const::TB_DTZ_WIN;
 use crate::items::{Color, Move, MoveFlag, Piece};
-use crate::search::MATE;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1898,11 +1897,11 @@ pub fn root_probe_dtz(
         };
 
         let score = if r >= bound {
-            MATE as i32 - MAX_PLY as i32 + 1
+            TB_DTZ_WIN as i32
         } else if r > -bound {
             0
         } else {
-            -MATE as i32 + MAX_PLY as i32 - 1
+            -TB_DTZ_WIN as i32
         };
 
         rm.moves.push(TbRootMove {

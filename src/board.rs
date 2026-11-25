@@ -475,14 +475,10 @@ impl Board {
         self.hash ^= zob[piece_idx][from];
         if piece_type == Piece::PAWN {
             self.pawn_hash ^= zob[piece_idx][from];
-        } else if piece_type == Piece::KNIGHT
-            || piece_type == Piece::BISHOP
-        {
+        } else if piece_type == Piece::KNIGHT || piece_type == Piece::BISHOP {
             self.minor_hash ^= zob[piece_idx][from];
             self.non_pawn_hash ^= zob[piece_idx][from];
-        } else if piece_type == Piece::ROOK
-            || piece_type == Piece::QUEEN
-        {
+        } else if piece_type == Piece::ROOK || piece_type == Piece::QUEEN {
             self.major_hash ^= zob[piece_idx][from];
             self.non_pawn_hash ^= zob[piece_idx][from];
         } else if piece_type == Piece::KING {
@@ -566,14 +562,10 @@ impl Board {
             self.hash ^= zob[piece_idx][to]; // Update zobrist for normal move
             if piece_type == Piece::PAWN {
                 self.pawn_hash ^= zob[piece_idx][to];
-            } else if piece_type == Piece::KNIGHT
-                || piece_type == Piece::BISHOP
-            {
+            } else if piece_type == Piece::KNIGHT || piece_type == Piece::BISHOP {
                 self.minor_hash ^= zob[piece_idx][to];
                 self.non_pawn_hash ^= zob[piece_idx][to];
-            } else if piece_type == Piece::ROOK
-                || piece_type == Piece::QUEEN
-            {
+            } else if piece_type == Piece::ROOK || piece_type == Piece::QUEEN {
                 self.major_hash ^= zob[piece_idx][to];
                 self.non_pawn_hash ^= zob[piece_idx][to];
             } else if piece_type == Piece::KING {
@@ -593,7 +585,7 @@ impl Board {
             let r_idx = Piece::to_idx(r_pce);
 
             if flag == MoveFlag::KING_CASTLE {
-                let zob_val =zob[r_idx][king_pos + 3] ^ zob[r_idx][king_pos + 1]; 
+                let zob_val = zob[r_idx][king_pos + 3] ^ zob[r_idx][king_pos + 1];
                 self.hash ^= zob_val;
                 self.major_hash ^= zob_val;
                 self.non_pawn_hash ^= zob_val;

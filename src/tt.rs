@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use crate::{items::Move, search::MATE, uci_print};
+use crate::{r#const::MATE, items::Move, uci_print};
 
 const TT_SLOT_SIZE: usize = 4;
 

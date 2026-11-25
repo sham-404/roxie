@@ -1,14 +1,25 @@
 use crate::{
-    board::{Board, mask}, r#const::{BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, WHITE_PAWN_ATTACKS}, engine::{CORR_GRAIN, Engine, Killers, SharedState}, items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo}, magics::{get_bishop_move_bits, get_rook_move_bits}, move_pick::MovePicker, param, syzygy::{
+    board::{Board, mask},
+    r#const::{
+        BLACK_PAWN_ATTACKS, INF, KING_ATTACKS, KNIGHT_ATTACKS, MATE, MATE_IN_MAX_PLY, MAX_PLY,
+        TB_WIN, TB_WIN_IN_MAX_PLY, WHITE_PAWN_ATTACKS,
+    },
+    engine::{CORR_GRAIN, Engine, Killers, SharedState},
+    items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo},
+    magics::{get_bishop_move_bits, get_rook_move_bits},
+    move_pick::MovePicker,
+    param,
+    syzygy::{
         tb_hash::TB_HASH,
         tbprobe::{self, TbRootMoves},
-    }, tt::{TTEntry, TTFlag}, uci::{GoControl, MAX_DEPTH}, uci_print,
+    },
+    tt::{TTEntry, TTFlag},
+    uci::{GoControl, MAX_DEPTH},
+    uci_print,
 };
 
 use std::{
-    sync::{
-        atomic::{Ordering},
-    },
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -46,8 +57,6 @@ pub fn init_lmr_table() {
     LazyLock::force(&LMR_TABLE);
 }
 
-pub const MATE: i16 = 27_000;
-pub const INF: i16 = 27_500;
 pub const MAX_HISTORY: i32 = 20000;
 
 impl Engine {
@@ -95,7 +104,7 @@ impl Engine {
                 best_root_tb_mv = tb_root_moves.moves[0].mv;
 
                 let best_score = tb_root_moves.moves[0].tb_score;
-                if best_score.abs() > 20000 {
+                if best_score.abs() >= TB_WIN_IN_MAX_PLY as i32 {
                     info.best_move = best_root_tb_mv;
                     info.score = best_score as i16;
                     info.depth = 1;
@@ -388,7 +397,7 @@ impl Engine {
                 // Ensuring best move is stable in the first place
                 let best_mv_is_stable = best_move == best_mv_prev_depth;
                 let score_diff = (best_score as i32 - best_score_prev_depth as i32).abs();
-                let is_mate_score = best_score.abs() >= MATE - MAX_PLY as i16;
+                let is_mate_score = best_score.abs() >= MATE_IN_MAX_PLY;
 
                 // Move instability
                 if d > 4 && !best_mv_is_stable {
@@ -523,10 +532,10 @@ impl Engine {
             tt_score = entry.score();
 
             // De-adjust mate score
-            if tt_score > MATE - MAX_PLY as i16 {
+            if tt_score > MATE_IN_MAX_PLY {
                 tt_score -= ply as i16;
             }
-            if tt_score < -MATE + MAX_PLY as i16 {
+            if tt_score < -MATE_IN_MAX_PLY {
                 tt_score += ply as i16;
             }
 
@@ -589,7 +598,7 @@ impl Engine {
                         // Loss
                         // add a minor eval penalty so deeper losses look worse.
                         let eval_penalty = (base_eval / 128).clamp(-50, 50) as i16;
-                        -20000 + ply as i16 + eval_penalty
+                        -TB_WIN + ply as i16 + eval_penalty
                     }
                     -1 => -2, // Cursed Loss
                     0 => 0,   // Draw
@@ -599,7 +608,7 @@ impl Engine {
                         // add eval_bonus to force the engine to push toward the corner/mate
                         // instead of shuffling endlessly
                         let eval_bonus = (base_eval / 128).clamp(0, 50) as i16;
-                        20000 - ply as i16 + eval_bonus
+                        TB_WIN - ply as i16 + eval_bonus
                     }
                     _ => 0,
                 };
@@ -621,7 +630,7 @@ impl Engine {
                     let existing_score = existing_entry.map_or(0, |e| e.score() as i16);
 
                     // if it is a mate score, don't overwrite it
-                    if existing_score.abs() > MATE - MAX_PLY as i16 {
+                    if existing_score.abs() > MATE_IN_MAX_PLY {
                         return tb_score;
                     }
 
@@ -752,7 +761,7 @@ impl Engine {
         if is_non_pv
             && !in_check
             && depth <= rfp_depth_limit
-            && beta.abs() < MATE - MAX_PLY as i16
+            && beta.abs() < MATE_IN_MAX_PLY
             && excluded_move == Move::NULL
         {
             info.stats.rfp_attempts += 1;
@@ -846,10 +855,10 @@ impl Engine {
         if depth >= param!(PC_MIN_DEPTH)
             && !in_check
             && excluded_move == Move::NULL
-            && beta.abs() < MATE - MAX_PLY as i16
+            && beta.abs() < MATE_IN_MAX_PLY
         {
             let pc_margin = param!(PC_MARGIN);
-            let pc_beta = ((beta as i32 + pc_margin).min((MATE - MAX_PLY as i16) as i32)) as i16;
+            let pc_beta = ((beta as i32 + pc_margin).min((MATE_IN_MAX_PLY) as i32)) as i16;
             let pc_depth = if depth >= param!(PC_SPLIT_DEPTH) {
                 depth - param!(PC_REDUCE_LARGE)
             } else {
@@ -916,7 +925,7 @@ impl Engine {
                     info.stats.probcut_cutoffs += 1;
 
                     // Guard against fake mates from shallow searches
-                    let safe_score = if pc_score >= MATE - MAX_PLY as i16 {
+                    let safe_score = if pc_score >= MATE_IN_MAX_PLY {
                         pc_beta
                     } else {
                         pc_score
@@ -947,7 +956,7 @@ impl Engine {
             && excluded_move == Move::NULL
             && tt_depth >= depth - param!(SING_TT_MARGIN)
             && tt_flag != TTFlag::UpperBound // We need a reliable lower bound for the TT move
-            && tt_score.abs() < MATE - MAX_PLY as i16
+            && tt_score.abs() < MATE_IN_MAX_PLY
         // Don't extend mates
         {
             let singular_margin = depth as i16 * param!(SING_MARGIN_PER_DEPTH);
@@ -1295,7 +1304,7 @@ impl Engine {
             && best_move_this_node.flag().is_quiet()
             && !in_check
             && excluded_move == Move::NULL
-            && max_eval.abs() < MATE - MAX_PLY as i16
+            && max_eval.abs() < MATE_IN_MAX_PLY
         {
             let tt_lower = fail_high;
             let tt_upper = max_eval <= original_alpha;
@@ -1326,10 +1335,10 @@ impl Engine {
 
         // Adjusting for mate score
         let mut score_to_store = max_eval;
-        if score_to_store > MATE - MAX_PLY as i16 {
+        if score_to_store > MATE_IN_MAX_PLY {
             score_to_store += ply as i16;
         }
-        if score_to_store < -MATE + MAX_PLY as i16 {
+        if score_to_store < -MATE_IN_MAX_PLY {
             score_to_store -= ply as i16;
         }
 
@@ -1384,7 +1393,7 @@ impl Engine {
         if is_non_pv
             && depth > nmp_depth_limit
             && excluded_move == Move::NULL
-            && beta.abs() < MATE - MAX_PLY as i16
+            && beta.abs() < MATE_IN_MAX_PLY
             && static_eval >= beta
             && !in_check
             && !in_nmp_endgame
@@ -1428,7 +1437,7 @@ impl Engine {
             if score >= beta {
                 info.stats.nmp_cutoffs += 1;
                 // Not returning mate scores from NMP as it can lead to false mates
-                return Some(if score >= MATE - MAX_PLY as i16 {
+                return Some(if score >= MATE_IN_MAX_PLY {
                     beta
                 } else {
                     score
@@ -1539,9 +1548,9 @@ impl Engine {
             // Continuous history adjustment
             let adjustment_fac = param!(LMR_HIST_FACTOR);
             let stm = self.board.side_to_move().opponent().val();
-            let cont_hist =
-                self.continuation_history
-                    .get(prev_move, prev_piece, mv, moved_piece) as i32;
+            let cont_hist = self
+                .continuation_history
+                .get(prev_move, prev_piece, mv, moved_piece) as i32;
             let cont_hist_2 =
                 self.continuation_history_2
                     .get(prev2_move, prev2_piece, mv, moved_piece) as i32;
@@ -1716,10 +1725,10 @@ impl Engine {
 
             let mut score = entry.score();
             // De-adjust mate score
-            if entry.score() > MATE - MAX_PLY as i16 {
+            if entry.score() > MATE_IN_MAX_PLY {
                 score -= ply as i16;
             }
-            if entry.score() < -MATE + MAX_PLY as i16 {
+            if entry.score() < -MATE_IN_MAX_PLY {
                 score += ply as i16;
             }
 
@@ -1942,10 +1951,10 @@ impl Engine {
     fn q_tt_store(&mut self, flag: TTFlag, score: i16, mv: Move, ply: i32) {
         // Adjusting for mate score
         let mut score_to_store = score;
-        if score_to_store > MATE - MAX_PLY as i16 {
+        if score_to_store > MATE_IN_MAX_PLY {
             score_to_store += ply as i16;
         }
-        if score_to_store < -MATE + MAX_PLY as i16 {
+        if score_to_store < -MATE_IN_MAX_PLY {
             score_to_store -= ply as i16;
         }
 
@@ -2636,9 +2645,9 @@ impl SearchInfo {
     }
 
     pub fn get_mate_depth(&self) -> Option<i16> {
-        if self.score > MATE - MAX_PLY as i16 {
+        if self.score > MATE_IN_MAX_PLY {
             Some((MATE - self.score + 1) / 2)
-        } else if self.score < -MATE + MAX_PLY as i16 {
+        } else if self.score < -MATE_IN_MAX_PLY {
             Some(-((MATE + self.score + 1) / 2))
         } else {
             None
