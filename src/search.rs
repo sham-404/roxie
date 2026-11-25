@@ -1,24 +1,13 @@
 use crate::{
-    board::{Board, mask},
-    r#const::{BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, WHITE_PAWN_ATTACKS},
-    engine::{CORR_GRAIN, Engine, Killers},
-    items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo},
-    magics::{get_bishop_move_bits, get_rook_move_bits},
-    move_pick::MovePicker,
-    param,
-    syzygy::{
+    board::{Board, mask}, r#const::{BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, WHITE_PAWN_ATTACKS}, engine::{CORR_GRAIN, Engine, Killers, SharedState}, items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo}, magics::{get_bishop_move_bits, get_rook_move_bits}, move_pick::MovePicker, param, syzygy::{
         tb_hash::TB_HASH,
         tbprobe::{self, TbRootMoves},
-    },
-    tt::{TTEntry, TTFlag},
-    uci::{GoControl, MAX_DEPTH},
-    uci_print,
+    }, tt::{TTEntry, TTFlag}, uci::{GoControl, MAX_DEPTH}, uci_print,
 };
 
 use std::{
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{Ordering},
     },
     time::{Duration, Instant},
 };
@@ -77,7 +66,7 @@ impl Engine {
             self.shared.tt.inc_generation();
             self.shared.nodes.store(0, Ordering::Relaxed);
         }
-        let mut info = SearchInfo::new(self.shared.abort.clone());
+        let mut info = SearchInfo::new();
         info.tb_pieces_limit = tbprobe::PROBE_MAX_PIECES.load(Ordering::Relaxed);
 
         self.killers = Killers::new();
@@ -310,7 +299,7 @@ impl Engine {
                     total_nodes_this_depth += nodes_searched;
 
                     // if aborted, skip the whole loop, don't update anything
-                    if info.get_abort() {
+                    if self.get_abort() {
                         break 'ids_loop;
                     }
 
@@ -464,7 +453,7 @@ impl Engine {
     ) -> i16 {
         // Only check the limits on root search
         if self.thread_id == 0 {
-            info.check_limits(limits);
+            info.check_limits(limits, &self.shared);
         }
 
         // Updating shared node count for all threads
@@ -489,7 +478,7 @@ impl Engine {
             excluded_move,
         } = params;
 
-        if info.get_abort() {
+        if self.get_abort() {
             return alpha;
         }
 
@@ -1301,7 +1290,7 @@ impl Engine {
         };
 
         //// Correction History Updation
-        if !info.get_abort()
+        if !self.get_abort()
             && best_move_this_node != Move::NULL
             && best_move_this_node.flag().is_quiet()
             && !in_check
@@ -1345,7 +1334,7 @@ impl Engine {
         }
 
         // dont store in the tt if excluded_move move has some move
-        if !info.get_abort() && excluded_move == Move::NULL {
+        if !self.get_abort() && excluded_move == Move::NULL {
             self.shared.tt.store(TTEntry {
                 key,
                 depth,
@@ -1463,7 +1452,7 @@ impl Engine {
     ) -> i16 {
         // Only check the limits on root search
         if self.thread_id == 0 {
-            info.check_limits(limits);
+            info.check_limits(limits, &self.shared);
         }
 
         let SearchParams {
@@ -1665,7 +1654,7 @@ impl Engine {
     ) -> i16 {
         // Only check the limits on root search
         if self.thread_id == 0 {
-            info.check_limits(limits);
+            info.check_limits(limits, &self.shared);
         }
 
         // Updating shared nodes count for all threads
@@ -1688,7 +1677,7 @@ impl Engine {
             ..
         } = params;
 
-        if info.get_abort() {
+        if self.get_abort() {
             return alpha;
         }
 
@@ -1885,7 +1874,7 @@ impl Engine {
 
             self.unmake_mv(&mv, &undo);
 
-            if info.get_abort() {
+            if self.get_abort() {
                 return best_score;
             }
 
@@ -1920,7 +1909,7 @@ impl Engine {
             TTFlag::Exact
         };
 
-        if !info.get_abort() {
+        if !self.get_abort() {
             self.q_tt_store(flag, best_score, best_move_this_node, ply);
         }
 
@@ -1943,6 +1932,11 @@ impl Engine {
     fn unmake_mv(&mut self, mv: &Move, undo: &Undo) {
         self.game_history.pop();
         self.board.unmake_move(mv, undo);
+    }
+
+    #[inline]
+    pub fn get_abort(&self) -> bool {
+        self.shared.abort.load(Ordering::Relaxed)
     }
 
     fn q_tt_store(&mut self, flag: TTFlag, score: i16, mv: Move, ply: i32) {
@@ -2617,7 +2611,6 @@ pub struct SearchInfo {
     pub score: i16,
     pub best_move: Move,
     pub nodes: u64,
-    pub abort: Arc<AtomicBool>,
     pub tb_hits: usize,
     pub tb_pieces_limit: usize,
     pub pv: Vec<Move>,
@@ -2626,7 +2619,7 @@ pub struct SearchInfo {
 }
 
 impl SearchInfo {
-    pub fn new(abort_signal: Arc<AtomicBool>) -> SearchInfo {
+    pub fn new() -> SearchInfo {
         SearchInfo {
             start_time: Instant::now(),
             best_move: Move::NULL,
@@ -2636,15 +2629,10 @@ impl SearchInfo {
             nodes: 0,
             tb_hits: 0,
             tb_pieces_limit: 0,
-            abort: abort_signal,
             pv: Vec::new(),
 
             stats: SearchStats::new(),
         }
-    }
-
-    pub fn get_abort(&self) -> bool {
-        self.abort.load(Ordering::Relaxed)
     }
 
     pub fn get_mate_depth(&self) -> Option<i16> {
@@ -2692,12 +2680,12 @@ impl SearchInfo {
         self.stats.nodes as u64 * 1000 / ms as u64
     }
 
-    fn check_limits(&mut self, limits: &SearchLimits) {
+    fn check_limits(&mut self, limits: &SearchLimits, shared: &SharedState) {
         // checking if mate depth is enabled and reached
         if let Some(mate) = limits.mate {
             match self.get_mate_depth() {
                 Some(m) if m > 0 && m <= mate as i16 => {
-                    self.abort.store(true, Ordering::Relaxed);
+                    shared.abort.store(true, Ordering::Relaxed);
                 }
                 _ => {}
             }
@@ -2706,15 +2694,15 @@ impl SearchInfo {
         // checking once in a while if the time limit is reached
         if self.nodes & 2047 == 0 {
             if let Some(nodes) = limits.nodes
-                && self.nodes >= nodes
+                && shared.nodes.load(Ordering::Relaxed) >= nodes
             {
-                self.abort.store(true, Ordering::Relaxed);
+                shared.abort.store(true, Ordering::Relaxed);
             }
 
             if let Some(limit) = limits.hard_time
                 && self.start_time.elapsed() >= limit
             {
-                self.abort.store(true, Ordering::Relaxed);
+                shared.abort.store(true, Ordering::Relaxed);
             }
         }
     }
