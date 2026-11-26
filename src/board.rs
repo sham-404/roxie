@@ -114,31 +114,6 @@ pub fn compute_pawn_hash(board: &Board) -> u64 {
     hash
 }
 
-pub fn compute_minor_hash(board: &Board) -> u64 {
-    let mut hash = 0;
-    let zob = ZOBRIST_TABLE.get().unwrap();
-
-    // pieces
-    let white_knight_idx = Piece::to_idx(Piece::WHITE | Piece::KNIGHT);
-    let black_knight_idx = Piece::to_idx(Piece::BLACK | Piece::KNIGHT);
-    let white_bishop_idx = Piece::to_idx(Piece::WHITE | Piece::BISHOP);
-    let black_bishop_idx = Piece::to_idx(Piece::BLACK | Piece::BISHOP);
-    for piece in [
-        white_knight_idx,
-        black_knight_idx,
-        white_bishop_idx,
-        black_bishop_idx,
-    ] {
-        let mut bb = board.bitboards[piece];
-
-        while let Some(sq) = pop_lsb(&mut bb) {
-            hash ^= zob[piece][sq];
-        }
-    }
-
-    hash
-}
-
 pub fn compute_major_hash(board: &Board) -> u64 {
     let mut hash = 0;
     let zob = ZOBRIST_TABLE.get().unwrap();
@@ -269,7 +244,6 @@ pub struct Board {
     en_passant: Option<u8>,
     hash: u64,
     pawn_hash: u64,
-    minor_hash: u64,
     major_hash: u64,
     non_pawn_hash: u64,
     material_hash: u64,
@@ -294,7 +268,6 @@ impl Board {
             en_passant: None,
             hash: 0,
             pawn_hash: 0,
-            minor_hash: 0,
             major_hash: 0,
             non_pawn_hash: 0,
             material_hash: 0,
@@ -329,7 +302,6 @@ impl Board {
         board.bitboards = bitboards;
         board.hash = compute_hash(&board);
         board.pawn_hash = compute_pawn_hash(&board);
-        board.minor_hash = compute_minor_hash(&board);
         board.major_hash = compute_major_hash(&board);
         board.non_pawn_hash = compute_non_pawn_hash(&board);
         board.material_hash = compute_material_hash(&board);
@@ -419,7 +391,6 @@ impl Board {
         board.build_mailbox();
         board.hash = compute_hash(&board);
         board.pawn_hash = compute_pawn_hash(&board);
-        board.minor_hash = compute_minor_hash(&board);
         board.major_hash = compute_major_hash(&board);
         board.non_pawn_hash = compute_non_pawn_hash(&board);
         board.material_hash = compute_material_hash(&board);
@@ -462,7 +433,6 @@ impl Board {
             self.en_passant,
             self.halfmove_clock,
             self.pawn_hash,
-            self.minor_hash,
             self.major_hash,
             self.non_pawn_hash,
             self.material_hash,
@@ -475,14 +445,9 @@ impl Board {
         self.hash ^= zob[piece_idx][from];
         if piece_type == Piece::PAWN {
             self.pawn_hash ^= zob[piece_idx][from];
-        } else if piece_type == Piece::KNIGHT
-            || piece_type == Piece::BISHOP
-        {
-            self.minor_hash ^= zob[piece_idx][from];
+        } else if piece_type == Piece::KNIGHT || piece_type == Piece::BISHOP {
             self.non_pawn_hash ^= zob[piece_idx][from];
-        } else if piece_type == Piece::ROOK
-            || piece_type == Piece::QUEEN
-        {
+        } else if piece_type == Piece::ROOK || piece_type == Piece::QUEEN {
             self.major_hash ^= zob[piece_idx][from];
             self.non_pawn_hash ^= zob[piece_idx][from];
         } else if piece_type == Piece::KING {
@@ -509,7 +474,6 @@ impl Board {
             } else if Piece::get_type(captured) == Piece::KNIGHT
                 || Piece::get_type(captured) == Piece::BISHOP
             {
-                self.minor_hash ^= zob[cap_idx][captured_sq];
                 self.non_pawn_hash ^= zob[cap_idx][captured_sq];
             } else if Piece::get_type(captured) == Piece::ROOK
                 || Piece::get_type(captured) == Piece::QUEEN
@@ -548,9 +512,7 @@ impl Board {
             let promo_piece = color_bit | promo_pieces[promo_type as usize];
 
             self.hash ^= zob[Piece::to_idx(promo_piece)][to]; // Update zobrist for promo
-            if promo_type == 0 || promo_type == 1 {
-                self.minor_hash ^= zob[Piece::to_idx(promo_piece)][to];
-            } else {
+            if !(promo_type == 0 || promo_type == 1) {
                 self.major_hash ^= zob[Piece::to_idx(promo_piece)][to];
             }
             self.non_pawn_hash ^= zob[Piece::to_idx(promo_piece)][to];
@@ -566,14 +528,9 @@ impl Board {
             self.hash ^= zob[piece_idx][to]; // Update zobrist for normal move
             if piece_type == Piece::PAWN {
                 self.pawn_hash ^= zob[piece_idx][to];
-            } else if piece_type == Piece::KNIGHT
-                || piece_type == Piece::BISHOP
-            {
-                self.minor_hash ^= zob[piece_idx][to];
+            } else if piece_type == Piece::KNIGHT || piece_type == Piece::BISHOP {
                 self.non_pawn_hash ^= zob[piece_idx][to];
-            } else if piece_type == Piece::ROOK
-                || piece_type == Piece::QUEEN
-            {
+            } else if piece_type == Piece::ROOK || piece_type == Piece::QUEEN {
                 self.major_hash ^= zob[piece_idx][to];
                 self.non_pawn_hash ^= zob[piece_idx][to];
             } else if piece_type == Piece::KING {
@@ -593,7 +550,7 @@ impl Board {
             let r_idx = Piece::to_idx(r_pce);
 
             if flag == MoveFlag::KING_CASTLE {
-                let zob_val =zob[r_idx][king_pos + 3] ^ zob[r_idx][king_pos + 1]; 
+                let zob_val = zob[r_idx][king_pos + 3] ^ zob[r_idx][king_pos + 1];
                 self.hash ^= zob_val;
                 self.major_hash ^= zob_val;
                 self.non_pawn_hash ^= zob_val;
@@ -638,11 +595,6 @@ impl Board {
             self.pawn_hash,
             compute_pawn_hash(self),
             "Pawn hash mismatch"
-        );
-        debug_assert_eq!(
-            self.minor_hash,
-            compute_minor_hash(self),
-            "Minor hash mismatch"
         );
         debug_assert_eq!(
             self.major_hash,
@@ -733,7 +685,6 @@ impl Board {
         self.halfmove_clock = undo.prev_halfmove_clock;
         self.hash = undo.prev_hash;
         self.pawn_hash = undo.prev_pawn_hash;
-        self.minor_hash = undo.prev_minor_hash;
         self.major_hash = undo.prev_major_hash;
         self.non_pawn_hash = undo.prev_non_pawn_hash;
         self.material_hash = undo.prev_material_hash;
@@ -1206,11 +1157,6 @@ impl Board {
     #[inline(always)]
     pub fn get_pawn_hash(&self) -> u64 {
         self.pawn_hash
-    }
-
-    #[inline(always)]
-    pub fn get_minor_hash(&self) -> u64 {
-        self.minor_hash
     }
 
     #[inline(always)]

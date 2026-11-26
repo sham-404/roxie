@@ -391,10 +391,7 @@ impl Engine {
                         let mut score = self.board.score_quiet_move(mv);
                         let cur_piece = self.board.piece_on(mv.from());
 
-                        score +=
-                            self.history
-                                .get(stm, mv.from(), mv.to())
-                                << param!(HIST_SHIFT);
+                        score += self.history.get(stm, mv.from(), mv.to()) << param!(HIST_SHIFT);
                         score += (self.continuation_history.get(
                             picker.prev_mv,
                             picker.prev_piece,

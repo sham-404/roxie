@@ -1,14 +1,22 @@
 use crate::{
-    board::{Board, mask}, r#const::{BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, WHITE_PAWN_ATTACKS}, engine::{CORR_GRAIN, Engine, Killers, SharedState}, items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo}, magics::{get_bishop_move_bits, get_rook_move_bits}, move_pick::MovePicker, param, syzygy::{
+    board::{Board, mask},
+    r#const::{BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, WHITE_PAWN_ATTACKS},
+    engine::{CORR_GRAIN, Engine, Killers, SharedState},
+    items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo},
+    magics::{get_bishop_move_bits, get_rook_move_bits},
+    move_pick::MovePicker,
+    param,
+    syzygy::{
         tb_hash::TB_HASH,
         tbprobe::{self, TbRootMoves},
-    }, tt::{TTEntry, TTFlag}, uci::{GoControl, MAX_DEPTH}, uci_print,
+    },
+    tt::{TTEntry, TTFlag},
+    uci::{GoControl, MAX_DEPTH},
+    uci_print,
 };
 
 use std::{
-    sync::{
-        atomic::{Ordering},
-    },
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -709,7 +717,6 @@ impl Engine {
         let in_check = checkers != 0;
         let stm_val = self.board.side_to_move().val();
         let pawn_hash = self.board.get_pawn_hash();
-        let minor_hash = self.board.get_minor_hash();
         let major_hash = self.board.get_major_hash();
         let non_pawn_hash = self.board.get_non_pawn_hash();
         let material_hash = self.board.get_material_hash();
@@ -722,7 +729,6 @@ impl Engine {
             let correction = self.correction_history.get(
                 stm_val,
                 pawn_hash,
-                minor_hash,
                 major_hash,
                 non_pawn_hash,
                 material_hash,
@@ -1312,7 +1318,6 @@ impl Engine {
                 self.correction_history.update(
                     stm_val,
                     pawn_hash,
-                    minor_hash,
                     major_hash,
                     non_pawn_hash,
                     material_hash,
@@ -1539,9 +1544,9 @@ impl Engine {
             // Continuous history adjustment
             let adjustment_fac = param!(LMR_HIST_FACTOR);
             let stm = self.board.side_to_move().opponent().val();
-            let cont_hist =
-                self.continuation_history
-                    .get(prev_move, prev_piece, mv, moved_piece) as i32;
+            let cont_hist = self
+                .continuation_history
+                .get(prev_move, prev_piece, mv, moved_piece) as i32;
             let cont_hist_2 =
                 self.continuation_history_2
                     .get(prev2_move, prev2_piece, mv, moved_piece) as i32;
@@ -1747,7 +1752,6 @@ impl Engine {
         let in_check = checkers != 0;
         let stm_val = self.board.side_to_move().val();
         let pawn_hash = self.board.get_pawn_hash();
-        let minor_hash = self.board.get_minor_hash();
         let major_hash = self.board.get_major_hash();
         let non_pawn_hash = self.board.get_non_pawn_hash();
         let material_hash = self.board.get_material_hash();
@@ -1762,7 +1766,6 @@ impl Engine {
             let correction = self.correction_history.get(
                 stm_val,
                 pawn_hash,
-                minor_hash,
                 major_hash,
                 non_pawn_hash,
                 material_hash,

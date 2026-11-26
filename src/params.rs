@@ -401,7 +401,6 @@ define_tunables! {
 
     // Correction history table
     CORR_WEIGHT_PAWN: i32 = 2, 0, 32;
-    CORR_WEIGHT_MINOR: i32 = 0, 0, 32;
     CORR_WEIGHT_MAJOR: i32 = 1, 0, 32;
     CORR_WEIGHT_NON_PAWN: i32 = 1, 0, 32;
     CORR_WEIGHT_MATERIAL: i32 = 2, 0, 32;

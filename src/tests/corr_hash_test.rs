@@ -86,7 +86,6 @@ fn make_unmake_restores_all_hashes() {
         let before = (
             board.get_hash(),
             board.get_pawn_hash(),
-            board.get_minor_hash(),
             board.get_major_hash(),
             board.get_non_pawn_hash(),
             board.get_material_hash(),
@@ -98,7 +97,6 @@ fn make_unmake_restores_all_hashes() {
         let after = (
             board.get_hash(),
             board.get_pawn_hash(),
-            board.get_minor_hash(),
             board.get_major_hash(),
             board.get_non_pawn_hash(),
             board.get_material_hash(),
@@ -144,7 +142,6 @@ fn king_hash_tracks_king_squares() {
     let kings_b1 = Board::load_fen("k7/8/8/8/8/8/8/1K6 w - - 0 1");
     assert_ne!(kings_a1.get_king_hash(), kings_b1.get_king_hash());
     assert_eq!(kings_a1.get_pawn_hash(), kings_b1.get_pawn_hash());
-    assert_eq!(kings_a1.get_minor_hash(), kings_b1.get_minor_hash());
     assert_eq!(kings_a1.get_major_hash(), kings_b1.get_major_hash());
     assert_eq!(kings_a1.get_non_pawn_hash(), kings_b1.get_non_pawn_hash());
     assert_eq!(kings_a1.get_material_hash(), kings_b1.get_material_hash());
@@ -202,19 +199,19 @@ fn king_hash_correction_history() {
     let mut corr = CorrectionHistory::new();
 
     // no correction before any update
-    assert_eq!(corr.get(0, 0, 0, 0, 0, 0, king_a), 0);
+    assert_eq!(corr.get(0, 0, 0, 0, 0, king_a), 0);
 
     // depth 7 -> weight 64, err 4096 -> every table entry blends to 256,
     // so the six unit-weighted tables sum to 1536 / 6 = 256 grain = 1 cp
-    corr.update(0, 0, 0, 0, 0, 0, king_a, 4096, 7);
-    assert_eq!(corr.get(0, 0, 0, 0, 0, 0, king_a), 1);
+    corr.update(0, 0, 0, 0, 0, king_a, 4096, 7);
+    assert_eq!(corr.get(0, 0, 0, 0, 0, king_a), 1);
 
     // a different king square leaves the king table entry untouched
-    assert_eq!(corr.get(0, 0, 0, 0, 0, 0, king_b), 0);
+    assert_eq!(corr.get(0, 0, 0, 0, 0, king_b), 0);
 
     // the other stm dimension is untouched
-    assert_eq!(corr.get(1, 0, 0, 0, 0, 0, king_a), 0);
+    assert_eq!(corr.get(1, 0, 0, 0, 0, king_a), 0);
 
     corr = CorrectionHistory::new();
-    assert_eq!(corr.get(0, 0, 0, 0, 0, 0, king_a), 0);
+    assert_eq!(corr.get(0, 0, 0, 0, 0, king_a), 0);
 }
