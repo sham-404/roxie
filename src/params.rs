@@ -406,4 +406,7 @@ define_tunables! {
     CORR_WEIGHT_NON_PAWN: i32 = 1, 0, 32;
     CORR_WEIGHT_MATERIAL: i32 = 2, 0, 32;
     CORR_WEIGHT_KING: i32 = 4, 0, 32;
+
+    // Thread voting
+    THREAD_VOTING_OFFSET: i32 = 14, 0, 80;
 }

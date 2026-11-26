@@ -15,6 +15,7 @@ use crate::{
     engine::{Engine, SharedState},
     items::Move,
     network::NETWORK,
+    param,
     perft::perft_divide,
     search::{SearchInfo, SearchLimits},
     syzygy::tbprobe,
@@ -488,10 +489,11 @@ fn best_thread_result(infos: &[SearchInfo]) -> usize {
     };
     let floor = floor as i64;
 
-    // weight of the score is clamped with the floor, while a 14 is added
-    // in the calc so that the actual floor score doesn't get
-    // ignored (zeroed out)
-    let weight = |i: &SearchInfo| ((i.score as i64).max(floor) - floor + 14) * i.depth as i64;
+    // weight of the score is clamped with the floor, while a THREAD_VOTING_OFFSET is added
+    // in the calc so that the actual floor score doesn't get ignored (zeroed out)
+    let weight = |i: &SearchInfo| {
+        ((i.score as i64).max(floor) - floor + param!(THREAD_VOTING_OFFSET) as i64) * i.depth as i64
+    };
 
     let vote = |m| -> i64 {
         infos
@@ -502,15 +504,22 @@ fn best_thread_result(infos: &[SearchInfo]) -> usize {
     };
 
     // Choosing the best idx by considering cumulative move vote (O(N) pass per move),
-    // has ponder moves in pv, and then individual thread weight with the above calc
-    // Ties choose the lowest index
+    // depth of the search, has ponder moves in pv, and then individual thread weight
+    // with the above calc. Ties choose the lowest index
     let mut best_idx = 0;
-    let mut best_key: Option<(i64, bool, i64)> = None;
+    let mut best_key: Option<(i64, u16, bool, i64)> = None;
     for (idx, info) in infos.iter().enumerate() {
         if !done(info) {
             continue;
         }
-        let key = (vote(info.best_move), info.pv.len() >= 2, weight(info));
+
+        let key = (
+            vote(info.best_move),
+            info.depth,
+            info.pv.len() >= 2,
+            weight(info),
+        );
+
         if best_key.is_none_or(|k| key > k) {
             best_key = Some(key);
             best_idx = idx;
