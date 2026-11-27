@@ -109,25 +109,6 @@ impl Piece {
         };
         Some(color | t)
     }
-
-    pub fn to_glyph(p: PieceInfo) -> &'static str {
-        match p {
-            0b01001 => "♟", // White Pawn
-            0b01010 => "♞", // White Knight
-            0b01011 => "♝", // White Bishop
-            0b01100 => "♜", // White Rook
-            0b01101 => "♛", // White Queen
-            0b01110 => "♚", // White King
-
-            0b10001 => "♙", // Black Pawn (inverted for terminal contrast usually)
-            0b10010 => "♘",
-            0b10011 => "♗",
-            0b10100 => "♖",
-            0b10101 => "♕",
-            0b10110 => "♔",
-            _ => " ",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

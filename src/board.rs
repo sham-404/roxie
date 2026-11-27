@@ -249,6 +249,7 @@ pub struct Board {
     material_hash: u64,
     king_hash: u64,
     halfmove_clock: usize,
+    fullmove_clock: usize,
 
     game_phase: i32,
 }
@@ -273,6 +274,7 @@ impl Board {
             material_hash: 0,
             king_hash: 0,
             halfmove_clock: 0,
+            fullmove_clock: 1,
             game_phase: 0,
         }
     }
@@ -299,6 +301,7 @@ impl Board {
         bitboards[Piece::to_idx(Piece::BLACK | Piece::KING)] = 0x1000000000000000;
 
         board.halfmove_clock = 0;
+        board.fullmove_clock = 1;
         board.bitboards = bitboards;
         board.hash = compute_hash(&board);
         board.pawn_hash = compute_pawn_hash(&board);
@@ -328,6 +331,7 @@ impl Board {
         let castling_part = parts.next().expect("Invalid FEN");
         let ep_part = parts.next().expect("Invalid FEN");
         let half_move = parts.next();
+        let full_move = parts.next();
 
         let mut rank: i32 = 7;
         let mut file: i32 = 0;
@@ -385,6 +389,11 @@ impl Board {
         match half_move {
             Some(count) => board.halfmove_clock = count.parse::<usize>().unwrap_or(0),
             None => board.halfmove_clock = 0,
+        }
+
+        match full_move {
+            Some(count) => board.fullmove_clock = count.parse::<usize>().unwrap_or(1),
+            None => board.fullmove_clock = 1,
         }
 
         board.build_occupancy();
@@ -463,6 +472,11 @@ impl Board {
             self.halfmove_clock = 0;
         } else {
             self.halfmove_clock += 1;
+        }
+
+        // update fullmove_clock
+        if self.side_to_move == Color::Black {
+            self.fullmove_clock += 1;
         }
 
         // Handling captures
@@ -691,6 +705,10 @@ impl Board {
         self.king_hash = undo.prev_king_hash;
 
         self.side_to_move = self.side_to_move.opponent();
+
+        if self.side_to_move == Color::Black {
+            self.fullmove_clock -= 1;
+        }
     }
 
     fn is_square_atacked(&self, pos: usize, cur_color: &Color) -> bool {
@@ -2347,113 +2365,115 @@ impl Board {
     }
 }
 
-////////// Debugging board (enhanced)
-
-#[allow(dead_code)]
+////////// Debugging board
 impl Board {
-    pub fn render_board_debug(&self, cursor: u64, selected: u64, moves: u64) -> Vec<String> {
-        let mut lines = Vec::new();
-
-        // Top border
-        let mut top = String::from("   ");
-        for file in 0..8 {
-            if file == 0 {
-                top.push_str("┌───");
-            } else {
-                top.push_str("┬───");
-            }
-        }
-        top.push('┐');
-        lines.push(top);
+    fn render(&self) -> String {
+        let mut out = String::with_capacity(700);
+        out.push_str("   ┌───┬───┬───┬───┬───┬───┬───┬───┐\n");
 
         for rank in (0..8).rev() {
-            let mut row = format!("{}  ", rank + 1);
+            out.push(char::from_digit(rank as u32 + 1, 10).unwrap());
+            out.push_str("  ");
 
             for file in 0..8 {
                 let sq = rank * 8 + file;
-
-                let is_cursor = (cursor >> sq) & 1 == 1;
-                let is_selected = (selected >> sq) & 1 == 1;
-                let is_move = (moves >> sq) & 1 == 1;
-
-                let mut found = false;
+                let mut ch = ' ';
 
                 for i in 0..12 {
                     if (self.bitboards[i] >> sq) & 1 == 1 {
-                        let piece = Piece::from_idx(i);
-                        let glyph = Piece::to_glyph(piece);
-
-                        // Priority: cursor > selected > moves
-                        if is_cursor {
-                            row.push_str(&format!("│[{}]", glyph));
-                        } else if is_selected {
-                            row.push_str(&format!("│({})", glyph));
-                        } else if is_move {
-                            row.push_str(&format!("│ {}*", glyph));
-                        } else {
-                            row.push_str(&format!("│ {} ", glyph));
-                        }
-
-                        found = true;
+                        ch = Piece::to_char(Piece::from_idx(i));
                         break;
                     }
                 }
 
-                if !found {
-                    if is_cursor {
-                        row.push_str("│[ ]");
-                    } else if is_selected {
-                        row.push_str("│(*)");
-                    } else if is_move {
-                        row.push_str("│ * ");
-                    } else {
-                        row.push_str("│   ");
-                    }
-                }
+                out.push_str("│ ");
+                out.push(ch);
+                out.push(' ');
             }
-
-            row.push('│');
-            lines.push(row);
+            out.push_str("│\n");
 
             if rank > 0 {
-                let mut sep = String::from("   ");
-                for file in 0..8 {
-                    if file == 0 {
-                        sep.push_str("├───");
-                    } else {
-                        sep.push_str("┼───");
-                    }
-                }
-                sep.push('┤');
-                lines.push(sep);
+                out.push_str("   ├───┼───┼───┼───┼───┼───┼───┼───┤\n");
             }
         }
 
-        // Bottom border
-        let mut bottom = String::from("   ");
-        for file in 0..8 {
-            if file == 0 {
-                bottom.push_str("└───");
-            } else {
-                bottom.push_str("┴───");
-            }
-        }
-        bottom.push('┘');
-        lines.push(bottom);
-
-        lines.push("     a   b   c   d   e   f   g   h".to_string());
-
-        lines
+        out.push_str("   └───┴───┴───┴───┴───┴───┴───┴───┘\n");
+        out.push_str("     a   b   c   d   e   f   g   h\n");
+        out
     }
 
-    pub fn print_many(&self, boards: Vec<Vec<String>>) {
-        let height = boards[0].len();
+    pub fn print(&self) {
+        print!("{}", self.render());
+    }
 
-        for i in 0..height {
-            for board in &boards {
-                print!("{:<40} ", board[i]);
+    pub fn to_fen(&self) -> String {
+        let mut fen = String::with_capacity(96);
+
+        for rank in (0..8).rev() {
+            let mut empty = 0;
+
+            for file in 0..8 {
+                let piece = self.mailbox[rank * 8 + file];
+
+                if piece == Piece::NONE {
+                    empty += 1;
+                } else {
+                    if empty > 0 {
+                        fen.push(char::from_digit(empty, 10).unwrap());
+                        empty = 0;
+                    }
+                    fen.push(Piece::to_char(piece));
+                }
             }
-            println!();
+
+            if empty > 0 {
+                fen.push(char::from_digit(empty, 10).unwrap());
+            }
+
+            if rank > 0 {
+                fen.push('/');
+            }
         }
+
+        fen.push(' ');
+        fen.push(if self.side_to_move == Color::White {
+            'w'
+        } else {
+            'b'
+        });
+
+        fen.push(' ');
+        if self.castling.has_rights() {
+            if self.castling.white_kingside() {
+                fen.push('K');
+            }
+            if self.castling.white_queenside() {
+                fen.push('Q');
+            }
+            if self.castling.black_kingside() {
+                fen.push('k');
+            }
+            if self.castling.black_queenside() {
+                fen.push('q');
+            }
+        } else {
+            fen.push('-');
+        }
+
+        fen.push(' ');
+        match self.en_passant {
+            Some(sq) => {
+                fen.push((b'a' + sq % 8) as char);
+                fen.push((b'1' + sq / 8) as char);
+            }
+            None => fen.push('-'),
+        }
+
+        fen.push(' ');
+        fen.push_str(&self.halfmove_clock.to_string());
+        fen.push(' ');
+        fen.push_str(&self.fullmove_clock.to_string());
+
+        fen
     }
 }

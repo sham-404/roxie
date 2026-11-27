@@ -107,6 +107,16 @@ impl UCI {
                         }
                     }
 
+                    "d" => {
+                        let engine = self.engine.lock().unwrap();
+                        engine.board.print();
+                        uci_print!("\nFen: {}", engine.board.to_fen());
+                        uci_print!(
+                            "Raw evaluation: {} cp",
+                            NETWORK.get().unwrap().evaluate(&engine.board).round() as i32
+                        );
+                    }
+
                     "eval" => {
                         let eval = NETWORK
                             .get()
