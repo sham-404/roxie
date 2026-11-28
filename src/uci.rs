@@ -12,7 +12,7 @@ use std::{
 use crate::{
     board::Board,
     r#const::MAX_PLY,
-    datagen::game_play::play_game,
+    datagen::game_play::{DatagenConfig, run_datagen},
     engine::{Engine, SharedState},
     items::Move,
     network::NETWORK,
@@ -119,9 +119,8 @@ impl UCI {
                     }
 
                     "datagen" => {
-                        let mut engine = Engine::new();
-                        let game = play_game(&mut engine, &SearchLimits::with_depth(8), 128);
-                        println!("{:?}", game);
+                        self.stop_search();
+                        self.handle_datagen(&mut words);
                     }
 
                     "eval" => {
@@ -440,6 +439,28 @@ impl UCI {
         }
 
         true
+    }
+
+    fn handle_datagen(&mut self, commands: &mut SplitWhitespace) {
+        let cfg = DatagenConfig::parse(commands, self.num_threads);
+
+        self.stop_signal.store(false, Ordering::Relaxed);
+        let stop_signal = Arc::clone(&self.stop_signal);
+
+        uci_print!(
+            "info string Starting datagen: out={} nodes={} games={:?} time={:?} threads={} random_plies={} seed={}",
+            cfg.out,
+            cfg.nodes,
+            cfg.games,
+            cfg.time.map(|d| d.as_secs()),
+            cfg.threads,
+            cfg.random_plies,
+            cfg.seed,
+        );
+
+        self.search_handle = Some(thread::spawn(move || {
+            run_datagen(cfg, stop_signal);
+        }));
     }
 
     fn stop_search(&mut self) {

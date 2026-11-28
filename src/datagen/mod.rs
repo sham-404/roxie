@@ -1,2 +1,2 @@
-pub mod viriformat;
 pub mod game_play;
+pub mod viriformat;

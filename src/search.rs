@@ -2816,9 +2816,16 @@ impl SearchLimits {
         limits
     }
 
+    #[cfg(test)]
     pub fn with_depth(depth: u16) -> Self {
         let mut limits = Self::default();
         limits.depth = Some(depth);
+        limits
+    }
+
+    pub fn with_nodes(nodes: u64) -> Self {
+        let mut limits = Self::default();
+        limits.nodes = Some(nodes);
         limits
     }
 }

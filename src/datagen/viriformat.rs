@@ -118,6 +118,7 @@ impl PackedBoard {
         unsafe { &*(self as *const Self as *const [u8; 32]) }
     }
 
+    #[cfg(test)]
     pub fn to_fen(&self) -> String {
         let occ = u64::from_le(self.occ);
         let mut squares = [None; 64];
@@ -228,11 +229,13 @@ impl PackedBoard {
         fen
     }
 
+    #[cfg(test)]
     pub fn to_board(&self) -> Board {
         Board::load_fen(&self.to_fen())
     }
 }
 
+#[cfg(test)]
 #[inline]
 pub fn unpack_move(packed: u16, board: &Board) -> Move {
     let from = (packed & 0x3F) as u8;
@@ -327,12 +330,14 @@ impl ViriGame {
         out.extend_from_slice(&0u32.to_le_bytes());
     }
 
+    #[cfg(test)]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut buf = Vec::with_capacity(36 + self.moves.len() * 4);
         self.write_bytes(&mut buf);
         buf
     }
 
+    #[cfg(test)]
     pub fn from_bytes(bytes: &[u8]) -> Option<(Self, usize)> {
         if bytes.len() < 36 {
             return None;
