@@ -1924,7 +1924,7 @@ impl Engine {
     /// Makes a move on the board and records the resulting position hash
     /// in the game history stack (used for repetition detection).
     #[inline(always)]
-    fn make_mv(&mut self, mv: &Move) -> Undo {
+    pub fn make_mv(&mut self, mv: &Move) -> Undo {
         let undo = self.board.make_move(mv);
         self.game_history.push(self.board.get_hash());
         undo
@@ -1932,7 +1932,7 @@ impl Engine {
 
     /// Pops the game history stack and unmakes the move.
     #[inline(always)]
-    fn unmake_mv(&mut self, mv: &Move, undo: &Undo) {
+    pub fn unmake_mv(&mut self, mv: &Move, undo: &Undo) {
         self.game_history.pop();
         self.board.unmake_move(mv, undo);
     }
@@ -2816,7 +2816,6 @@ impl SearchLimits {
         limits
     }
 
-    #[cfg(test)]
     pub fn with_depth(depth: u16) -> Self {
         let mut limits = Self::default();
         limits.depth = Some(depth);

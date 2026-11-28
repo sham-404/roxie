@@ -7,6 +7,7 @@ use crate::{
 
 mod board;
 mod r#const;
+mod datagen;
 mod engine;
 mod evaluation;
 mod items;

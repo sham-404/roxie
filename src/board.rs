@@ -1003,6 +1003,11 @@ impl Board {
     }
 
     #[inline(always)]
+    pub fn fullmove_clock(&self) -> usize {
+        self.fullmove_clock
+    }
+
+    #[inline(always)]
     pub fn piece_on(&self, sq: usize) -> PieceInfo {
         self.mailbox[sq]
     }

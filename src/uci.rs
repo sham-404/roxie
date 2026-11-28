@@ -12,6 +12,7 @@ use std::{
 use crate::{
     board::Board,
     r#const::MAX_PLY,
+    datagen::game_play::play_game,
     engine::{Engine, SharedState},
     items::Move,
     network::NETWORK,
@@ -115,6 +116,12 @@ impl UCI {
                             "Raw evaluation: {} cp",
                             NETWORK.get().unwrap().evaluate(&engine.board).round() as i32
                         );
+                    }
+
+                    "datagen" => {
+                        let mut engine = Engine::new();
+                        let game = play_game(&mut engine, &SearchLimits::with_depth(8), 128);
+                        println!("{:?}", game);
                     }
 
                     "eval" => {
