@@ -442,21 +442,49 @@ impl UCI {
     }
 
     fn handle_datagen(&mut self, commands: &mut SplitWhitespace) {
+        if matches!(commands.clone().next(), Some("help" | "info")) {
+            DatagenConfig::help();
+            return;
+        }
+
         let cfg = DatagenConfig::parse(commands, self.num_threads);
 
         self.stop_signal.store(false, Ordering::Relaxed);
         let stop_signal = Arc::clone(&self.stop_signal);
 
-        uci_print!(
-            "info string Starting datagen: out={} nodes={} games={:?} time={:?} threads={} random_plies={} seed={}",
-            cfg.out,
-            cfg.nodes,
-            cfg.games,
-            cfg.time.map(|d| d.as_secs()),
-            cfg.threads,
-            cfg.random_plies,
-            cfg.seed,
-        );
+        {
+            let games = match cfg.games {
+                Some(game) => format!("games={} ", game),
+                None => String::new(),
+            };
+
+            let time = match cfg.time {
+                Some(sec) => format!("time={}s ", sec.as_secs()),
+                None => String::new(),
+            };
+
+            let out_display = if cfg.threads > 1 {
+                format!(
+                    "{} .. {}",
+                    cfg.path_for_thread(0),
+                    cfg.path_for_thread(cfg.threads - 1)
+                )
+            } else {
+                cfg.out.clone()
+            };
+
+            uci_print!(
+                "Starting datagen: nodes={} {}{}threads={} hash={}MB random_plies={} seed={} out={}",
+                cfg.nodes,
+                games,
+                time,
+                cfg.threads,
+                cfg.hash,
+                cfg.random_plies,
+                cfg.seed,
+                out_display,
+            );
+        }
 
         self.search_handle = Some(thread::spawn(move || {
             run_datagen(cfg, stop_signal);

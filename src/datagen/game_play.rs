@@ -15,6 +15,7 @@ use crate::{
     engine::Engine,
     items::{Color, Move},
     search::SearchLimits,
+    tt::TranspositionTable,
     uci_print,
     zobrist::Rng,
 };
@@ -25,6 +26,7 @@ pub struct DatagenConfig {
     pub games: Option<u64>,
     pub time: Option<Duration>,
     pub threads: u16,
+    pub hash: usize,
     pub random_plies: u8,
     pub max_plies: u32,
     pub seed: u64,
@@ -36,6 +38,7 @@ impl DatagenConfig {
         let mut nodes = 5000u64;
         let mut games = None;
         let mut time = None;
+        let mut hash = 2;
         let mut threads = default_threads;
         let mut random_plies = 8u8;
         let mut max_plies = 400u32;
@@ -59,6 +62,11 @@ impl DatagenConfig {
                 "threads" => {
                     if let Some(t) = commands.next().and_then(|s| s.parse::<u16>().ok()) {
                         threads = t.clamp(1, 1024);
+                    }
+                }
+                "hash" => {
+                    if let Some(h) = commands.next().and_then(|s| s.parse::<usize>().ok()) {
+                        hash = h.clamp(1, 1024);
                     }
                 }
                 "random_plies" => {
@@ -95,11 +103,29 @@ impl DatagenConfig {
             games,
             time,
             threads,
+            hash,
             random_plies,
             max_plies,
             seed,
             out,
         }
+    }
+
+    pub fn help() {
+        uci_print!(concat!(
+            "\nUsage: datagen [<options> <value> ...]\n\n",
+            "Options:\n",
+            "  nodes <u64>         Soft node limit per move (default: 5000)\n",
+            "  games <u64>         Max total games to generate (default: unlimited)\n",
+            "  time <u64>          Max runtime in seconds (default: unlimited)\n",
+            "  threads <u16>       Worker threads, 1..1024 (default: UCI Threads)\n",
+            "  hash <usize>        TT size in MB per worker, 1..1024 (default: 2)\n",
+            "  random_plies <u8>   Random opening plies before recording (default: 8)\n",
+            "  max_plies <u32>     Max plies per game before draw (default: 400)\n",
+            "  seed <u64>          Base PRNG seed (default: current timestamp)\n",
+            "  out <path>          Output .vf path (default: roxie_[<games>g|<time>s]_<seed>.vf)\n",
+            "                      Appends _t<id> per worker when threads > 1\n",
+        ));
     }
 
     pub fn path_for_thread(&self, tid: u16) -> String {
@@ -137,7 +163,7 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
                 let file = match File::create(&path) {
                     Ok(f) => f,
                     Err(e) => {
-                        uci_print!("info string Datagen worker {tid} failed to create {path}: {e}");
+                        uci_print!("Datagen worker {tid} failed to create {path}: {e}");
                         return;
                     }
                 };
@@ -147,6 +173,7 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
                 let mut byte_buf = Vec::with_capacity(4096);
 
                 let mut engine = Engine::new();
+                engine.shared.tt = Arc::new(TranspositionTable::new(cfg.hash));
 
                 loop {
                     if stop_signal.load(Ordering::Relaxed) {
@@ -202,7 +229,7 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
                     byte_buf.clear();
                     game.write_bytes(&mut byte_buf);
                     if let Err(e) = writer.write_all(&byte_buf) {
-                        uci_print!("info string Datagen worker {tid} write error: {e}");
+                        uci_print!("Datagen worker {tid} write error: {e}");
                         break;
                     }
 
@@ -224,7 +251,7 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
                         let wdl_total = (b_wins + draws + w_wins).max(1) as f64;
 
                         uci_print!(
-                            "info string Datagen: games={} pos={} ({:.1} g/s, {:.0} pos/s) W/D/L={:.1}%/{:.1}%/{:.1}% elapsed={:.1}s",
+                            "Datagen: games={} pos={} ({:.1} g/s, {:.0} pos/s) W/D/L={:.1}%/{:.1}%/{:.1}% elapsed={:.1}s",
                             total_saved,
                             pos_count,
                             games_per_sec,
@@ -250,8 +277,18 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
     let draws = wdl_counts[1].load(Ordering::Relaxed);
     let w_wins = wdl_counts[2].load(Ordering::Relaxed);
 
+    let out_display = if cfg.threads > 1 {
+        format!(
+            "{} .. {}",
+            cfg.path_for_thread(0),
+            cfg.path_for_thread(cfg.threads - 1)
+        )
+    } else {
+        cfg.out.clone()
+    };
+
     uci_print!(
-        "info string Datagen finished: games={} pos={} ({:.1} g/s, {:.0} pos/s) W={}/D={}/L={} elapsed={:.1}s out={}",
+        "Datagen finished: games={} pos={} ({:.1} g/s, {:.0} pos/s) W={}/D={}/L={} elapsed={:.1}s out={}",
         final_games,
         final_pos,
         final_games as f64 / elapsed,
@@ -260,7 +297,7 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
         draws,
         b_wins,
         elapsed,
-        cfg.out,
+        out_display,
     );
 }
 
@@ -305,7 +342,7 @@ pub fn play_game(
     stop_signal: &AtomicBool,
 ) -> Option<ViriGame> {
     // plays a single game, returns None if stop signal is declared,
-    // random plies returned None, or if random plies made the game 
+    // random plies returned None, or if random plies made the game
     // swing so much in one direction
     engine.reset();
 
@@ -325,9 +362,7 @@ pub fn play_game(
             return None;
         }
 
-        if ply >= max_plies
-            || engine.board.is_draw(engine.game_history.as_slice())
-        {
+        if ply >= max_plies || engine.board.is_draw(engine.game_history.as_slice()) {
             break GameResult::Draw;
         }
 
