@@ -322,7 +322,7 @@ fn play_random_opening(engine: &mut Engine, random_plies: u8, rng: &mut Rng) -> 
     for _ in 0..random_plies {
         let mut legal_moves = engine.board.gen_moves();
         engine.board.filter_illegal(&mut legal_moves);
-        if legal_moves.moves.is_empty() {
+        if legal_moves.is_empty() {
             return false;
         }
         let idx = ((rng.rand64() as u128 * legal_moves.len() as u128) >> 64) as usize;

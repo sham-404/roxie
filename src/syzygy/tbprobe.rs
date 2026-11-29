@@ -1803,7 +1803,7 @@ fn is_mate(board: &mut Board) -> bool {
     }
     let mut moves = board.gen_moves();
     board.filter_illegal(&mut moves);
-    moves.len() == 0
+    moves.is_empty()
 }
 
 pub fn root_probe_dtz(
@@ -1819,7 +1819,7 @@ pub fn root_probe_dtz(
     board.filter_illegal(&mut moves);
     rm.moves.clear();
 
-    if moves.len() == 0 {
+    if moves.is_empty() {
         return false;
     }
 
