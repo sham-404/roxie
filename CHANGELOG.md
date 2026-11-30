@@ -4,7 +4,7 @@ All notable changes to Roxie are documented in this file.
 
 ---
 
-### Unreleased
+### v0.7.0
 
 ### Added
 - Swapped HalfKP with 8 bucketed piece square based nnue
@@ -31,6 +31,9 @@ All notable changes to Roxie are documented in this file.
 - Improved singular extension
 - Tightened the lmr and nmp margin
 - Moves history stack from board to engine (making board struct to reduce the size drastically for faster recursion in search and perft)
+- Refactored the code and made roxie, a binary only crate
+- Partial information updation and printing removed
+- Removed the HCE, which is basically a dead code
 
 ### Fixed
 - Fixed small issues in correction history
@@ -41,6 +44,7 @@ All notable changes to Roxie are documented in this file.
 - Fixed Capture history updation bug
 - Fixed bugs and overflow issues in Continuation History
 - Moved piece calculation bug in pv search is fixed
+- go nodes bug fixed for multithreading
 ---
 
 ### v0.6.4

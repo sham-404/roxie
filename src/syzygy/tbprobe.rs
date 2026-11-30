@@ -361,30 +361,30 @@ mod os_mmap {
     use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
 
-    type HANDLE = *mut c_void;
+    type Handle = *mut c_void;
     type DWORD = u32;
-    type SIZE_T = usize;
+    type SizeT = usize;
 
-    extern "system" {
+    unsafe extern "system" {
         fn CreateFileMappingW(
-            hFile: HANDLE,
+            hFile: Handle,
             lpFileMappingAttributes: *mut c_void,
             flProtect: DWORD,
             dwMaximumSizeHigh: DWORD,
             dwMaximumSizeLow: DWORD,
             lpName: *const u16,
-        ) -> HANDLE;
+        ) -> Handle;
 
         fn MapViewOfFile(
-            hFileMappingObject: HANDLE,
+            hFileMappingObject: Handle,
             dwDesiredAccess: DWORD,
             dwFileOffsetHigh: DWORD,
             dwFileOffsetLow: DWORD,
-            dwNumberOfBytesToMap: SIZE_T,
+            dwNumberOfBytesToMap: SizeT,
         ) -> *mut c_void;
 
         fn UnmapViewOfFile(lpBaseAddress: *const c_void) -> i32;
-        fn CloseHandle(hObject: HANDLE) -> i32;
+        fn CloseHandle(hObject: Handle) -> i32;
     }
 
     const PAGE_READONLY: DWORD = 0x02;
@@ -393,7 +393,7 @@ mod os_mmap {
     pub struct TbData {
         ptr: *const u8,
         len: usize,
-        map_handle: HANDLE,
+        map_handle: Handle,
     }
 
     unsafe impl Send for TbData {}
@@ -403,7 +403,7 @@ mod os_mmap {
         pub fn new(path: &std::path::Path) -> std::io::Result<Self> {
             let file = std::fs::File::open(path)?;
             let len = file.metadata()?.len() as usize;
-            let handle = file.as_raw_handle() as HANDLE;
+            let handle = file.as_raw_handle() as Handle;
 
             let map_handle = unsafe {
                 CreateFileMappingW(
