@@ -302,9 +302,9 @@ macro_rules! define_tunables {
 define_tunables! {
     // Aspiration Windows
     ASP_DELTA_0: i32 = 39, 1, 200;
-    ASP_DELTA_1: i32 = 14, 1, 200;
-    ASP_DELTA_2: i32 = 31, 1, 200;
-    ASP_DELTA_3: i32 = 50, 1, 200;
+    ASP_DELTA_1: i32 = 10, 1, 200;
+    ASP_DELTA_2: i32 = 28, 1, 200;
+    ASP_DELTA_3: i32 = 70, 1, 200;
     ASP_MIN_DEPTH: u16 = 2, 0, 12;
     ASP_FACTOR_PCT: f32 = 1.94, 1.0, 4.0;
 
@@ -408,5 +408,5 @@ define_tunables! {
     CORR_WEIGHT_KING: i32 = 4, 0, 32;
 
     // Thread voting
-    THREAD_VOTING_OFFSET: i32 = 14, 0, 80;
+    THREAD_VOTING_OFFSET: i32 = 40, 0, 80;
 }
