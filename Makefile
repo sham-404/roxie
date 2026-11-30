@@ -1,5 +1,6 @@
-EXE    := roxie
-TARGET := $(shell rustc --print host-tuple)
+EXE        := roxie
+TARGET     := $(shell rustc --print host-tuple)
+WIN_TARGET := x86_64-pc-windows-gnu
 
 # 1. Ask the Rust compiler what the host CPU actually supports
 CFG_FEATURES := $(shell rustc --print cfg -C target-cpu=native)
@@ -13,6 +14,7 @@ HAS_NEON   := $(if $(findstring target_feature="neon",$(CFG_FEATURES)),1,0)
 
 # Base stripping/debug flags to keep it DRY
 BASE_FLAGS := -C debuginfo=0 -C strip=symbols
+WIN_FLAGS  := -C linker=x86_64-w64-mingw32-gcc -C target-feature=+crt-static -C link-args=-static
 
 # Explicit Architecture Instruction Sets
 FLAG_NATIVE      := -C target-cpu=native $(BASE_FLAGS)
@@ -48,7 +50,9 @@ else
     BEST_FLAG   := $(FLAG_NATIVE)
 endif
 
-.PHONY: all auto native avx512 avx2 neon generic-x86 generic-arm spsa pgo clean help
+.PHONY: all auto native avx512 avx2 neon generic-x86 generic-arm \
+        win-avx512 win-avx2 win-generic-x86 win-all release \
+        spsa pgo clean help
 
 all: auto
 
@@ -75,6 +79,19 @@ neon: ## Build explicitly for ARM NEON
 generic-arm: ## Build explicitly for generic ARM without NEON
 	RUSTFLAGS="$(FLAG_GENERIC_ARM)" cargo rustc --release --bin $(EXE) -- --emit link=$(EXE)-generic-arm
 
+win-avx512: ## Build static Windows .exe for AVX-512 (x86-64-v4)
+	RUSTFLAGS="$(FLAG_AVX512) $(WIN_FLAGS)" cargo rustc --release --target $(WIN_TARGET) --bin $(EXE) -- --emit link=$(EXE)-win-avx512.exe
+
+win-avx2: ## Build static Windows .exe for AVX2 (x86-64-v3)
+	RUSTFLAGS="$(FLAG_AVX2) $(WIN_FLAGS)" cargo rustc --release --target $(WIN_TARGET) --bin $(EXE) -- --emit link=$(EXE)-win-avx2.exe
+
+win-generic-x86: ## Build static Windows .exe for x86-64-v2 (POPCNT/SSE4.2)
+	RUSTFLAGS="$(FLAG_GENERIC_X86) $(WIN_FLAGS)" cargo rustc --release --target $(WIN_TARGET) --bin $(EXE) -- --emit link=$(EXE)-win-generic-x86.exe
+
+win-all: win-avx512 win-avx2 win-generic-x86 ## Build all Windows release binaries
+
+release: avx512 avx2 generic-x86 win-all ## Build all Linux and Windows x86_64 release binaries
+
 spsa: ## Build with tunable search parameters exposed as UCI options (SPSA)
 	RUSTFLAGS="$(BEST_FLAG)" cargo rustc --release --features spsa --bin $(EXE) -- --emit link=$(EXE)-spsa
 
@@ -89,9 +106,9 @@ pgo: ## Auto-detect CPU and run a full Profile-Guided Optimization build
 
 clean: ## Clean build artifacts
 	cargo clean
-	rm -f $(EXE)-native $(EXE)-avx512 $(EXE)-avx2 $(EXE)-neon $(EXE)-generic* $(EXE)-pgo-*
+	rm -f $(EXE)-native $(EXE)-avx512 $(EXE)-avx2 $(EXE)-neon $(EXE)-generic* $(EXE)-pgo-* $(EXE)-spsa $(EXE)-win-*.exe
 
 help: ## Show this help message
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*?##/ { \
-		printf "  %-15s %s\n", $$1, $$2 \
+		printf "  %-17s %s\n", $$1, $$2 \
 	}' $(MAKEFILE_LIST)
