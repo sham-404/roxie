@@ -125,6 +125,9 @@ impl DatagenConfig {
             "  seed <u64>          Base PRNG seed (default: current timestamp)\n",
             "  out <path>          Output .vf path (default: roxie_[<games>g|<time>s]_<seed>.vf)\n",
             "                      Appends _t<id> per worker when threads > 1\n",
+            "\n",
+            "Commands:\n",
+            "  datagen verify <path>  Verify a .vf file (header + move legality)\n",
         ));
     }
 

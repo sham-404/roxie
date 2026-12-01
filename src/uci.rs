@@ -442,9 +442,26 @@ impl UCI {
     }
 
     fn handle_datagen(&mut self, commands: &mut SplitWhitespace) {
-        if matches!(commands.clone().next(), Some("help" | "info")) {
-            DatagenConfig::help();
-            return;
+        match commands.clone().next() {
+            Some("verify") => {
+                commands.next(); // consume the subcommand
+
+                let Some(path) = commands.next() else {
+                    uci_print!("Usage: datagen verify <path/to/file.vf>");
+                    return;
+                };
+                let path = path.to_owned();
+
+                self.search_handle = Some(thread::spawn(move || {
+                    crate::datagen::verify::run_verification(&path);
+                }));
+                return;
+            }
+            Some("help" | "info") => {
+                DatagenConfig::help();
+                return;
+            }
+            _ => {}
         }
 
         let cfg = DatagenConfig::parse(commands, self.num_threads);
