@@ -91,6 +91,8 @@ pub fn pop_lsb(bb: &mut u64) -> Option<usize> {
     Some(sq)
 }
 
+/// Returns the bitmask on the given index
+/// returns 1 << idx
 #[inline(always)]
 pub fn mask(idx: usize) -> u64 {
     1u64 << idx
@@ -711,6 +713,9 @@ impl Board {
         }
     }
 
+    /// Checks whether the given position of a square (as index) is being
+    /// attacked. cur_color defines the own_color of the square, and the
+    /// attacker is considered as the opponent of it.
     fn is_square_atacked(&self, pos: usize, cur_color: &Color) -> bool {
         let all_occ = self.all_occ();
 
@@ -767,6 +772,7 @@ impl Board {
         en_pawn & possible_pawn_atk_sq != 0
     }
 
+    /// Check whether the current player is in check
     #[inline(always)]
     pub fn in_check(&self) -> bool {
         let color = match self.side_to_move {
@@ -780,6 +786,8 @@ impl Board {
         )
     }
 
+    /// checks whether the given move gives a check to the opponent.
+    /// This assumes the `mv` is pseudo legal.
     pub fn gives_check(&mut self, mv: Move) -> bool {
         debug_assert!(self.occupancy[BOTH] & (1u64 << mv.from()) != 0);
 
@@ -1257,6 +1265,8 @@ impl Board {
 
 ////////// Move generations
 impl Board {
+    /// Generates pseudo legal moves for the current position and
+    /// returns the [`MoveList`] with it
     pub fn gen_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
 
@@ -1528,6 +1538,7 @@ impl Board {
         moves
     }
 
+    /// Generates Captures and Promotion Moves
     pub fn gen_tactical_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
         let color = if self.side_to_move == Color::White {
@@ -2220,6 +2231,8 @@ impl Board {
         true
     }
 
+    /// Returns checkers and pinned bitboards for the current
+    /// position as (`u64`, `u64`)
     pub fn checkers_and_pinned(&self) -> (u64, u64) {
         let us = self.side_to_move;
         let piece_col = if us == Color::White {
@@ -2290,6 +2303,7 @@ impl Board {
         (checkers, pinned)
     }
 
+    /// Filters the illegal moves from the MoveList
     pub fn filter_illegal(&mut self, moves: &mut MoveList) {
         let mut last_legal_mv_idx: isize = -1;
         let (checkers, pinned) = self.checkers_and_pinned();
@@ -2356,6 +2370,9 @@ impl Board {
         PIECE_VALS[idx]
     }
 
+    /// Returns the current game phase for a given position.
+    /// Ranges from 0 to 24, where 0 means very end and 24 means
+    /// very start of the game
     fn init_game_phase(&mut self) {
         let mut game_phase = 0;
         let mut all_occ = self.all_occ();

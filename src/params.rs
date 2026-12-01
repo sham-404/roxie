@@ -1,20 +1,20 @@
-// Working of params.rs:
-//
-// The parameters needed for tuning is declared as a bunch inside the macro
-// define_tunables!. This macro pattern matches and feed one parameter at a
-// time (separated by ';') to declare! macro. declare! declared the parameter
-// as const, if it is a normal build, and declares it as static Atomic data type
-// if it is a spsa tunable build. and in define_tunables!, we have spin_options()
-// function, which is generated only on spsa build, which bundles all the
-// tunable parameters into a vector, so that it is easy for exposing the
-// parameters to uci as well as easy for spsa tuning (as it is used to
-// check whether the spsa option is present)
-//
-// Each parameter is read through param! macro. It reads directly as a normal
-// variable in a normal build, and uses atomic load to read on spsa build.
-// We use TunableRead trait for atomic spsa reading, because there are different
-// types of Atomics used (for eg, f64 is converted to AtomicU64 which needs
-// special loading) for each parameters.
+//! Working of params.rs:
+//!
+//! The parameters needed for tuning is declared as a bunch inside the macro
+//! `define_tunables!`. This macro pattern matches and feed one parameter at a
+//! time (separated by ';') to `declare!` macro. declare! declared the parameter
+//! as const, if it is a normal build, and declares it as static Atomic data type
+//! if it is a spsa tunable build. and in `define_tunables!`, we have `spin_options()`
+//! function, which is generated only on spsa build, which bundles all the
+//! tunable parameters into a vector, so that it is easy for exposing the
+//! parameters to uci as well as easy for spsa tuning (as it is used to
+//! check whether the spsa option is present)
+//!
+//! Each parameter is read through `param!` macro. It reads directly as a normal
+//! variable in a normal build, and uses atomic load to read on spsa build.
+//! We use `TunableRead` trait for atomic spsa reading, because there are different
+//! types of Atomics used (for eg, f64 is converted to AtomicU64 which needs
+//! special loading) for each parameters.
 
 /// used to get the constant parameters
 ///
