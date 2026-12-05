@@ -84,6 +84,13 @@ impl Engine {
         }
     }
 
+    /// Assumes it is already a child of the base engine, and
+    /// contains valid thread id and shared state of it's own
+    pub fn inherit_game(&mut self, other: &Self) {
+        self.board = other.board;
+        self.game_history.clone_from(&other.game_history);
+    }
+
     pub fn child(&self, thread_id: u16) -> Self {
         Self {
             board: self.board,
@@ -122,7 +129,10 @@ impl Engine {
         self.killers = Killers::new();
         self.eval_buf = EvalBuf::new();
         self.accumulators = Accumulators::new();
-        self.shared.reset();
+
+        if self.thread_id == 0 {
+            self.shared.reset();
+        }
     }
 
     #[inline(always)]

@@ -36,6 +36,7 @@ macro_rules! uci_print {
 
 pub struct UCI {
     engine: Arc<Mutex<Box<Engine>>>,
+    helpers: Arc<Mutex<Vec<Engine>>>,
     stop_signal: Arc<AtomicBool>,
     search_handle: Option<JoinHandle<()>>,
 
@@ -50,6 +51,7 @@ impl UCI {
         let stop_signal = engine.lock().unwrap().shared.abort.clone();
         Self {
             engine,
+            helpers: Arc::new(Mutex::new(Vec::new())),
             stop_signal,
             search_handle: None,
             num_threads: 1,
@@ -149,6 +151,9 @@ impl UCI {
                     "ucinewgame" => {
                         self.stop_search();
                         self.engine.lock().unwrap().reset();
+                        for helper_engine in self.helpers.lock().unwrap().iter_mut() {
+                            helper_engine.reset();
+                        }
                     }
 
                     "setoption" => self.handle_setoption(&mut words),
@@ -199,13 +204,14 @@ impl UCI {
         let limits = SearchLimits::from_go(&go_ctrl, stm, game_phase);
 
         let thread_engine = Arc::clone(&self.engine);
+        let thread_helper_engines = Arc::clone(&self.helpers);
         let debug = self.debug;
         let stats = self.stats;
-        let num_threads = self.num_threads;
 
         self.search_handle = Some(thread::spawn(move || {
             // root engine, handles time and actual search (idx = 0)
             let mut base_engine = thread_engine.lock().unwrap();
+            let mut helper_engines = thread_helper_engines.lock().unwrap();
 
             // Helpers are spawned before thread 0 enters search_ids(), which is
             // the only place that normally clears the abort flag. Clear it here
@@ -214,8 +220,8 @@ impl UCI {
 
             let data = thread::scope(|s| {
                 // worker threads (idx = 1..num_threads)
-                for id in 1..num_threads {
-                    let mut helper_engine = base_engine.child(id);
+                for helper_engine in helper_engines.iter_mut() {
+                    helper_engine.inherit_game(&base_engine);
 
                     s.spawn(move || {
                         helper_engine.search_ids(&limits, |_| {});
@@ -317,6 +323,9 @@ impl UCI {
             return;
         }
 
+        // NOTE: Do not return inside this `match` if you changed or modified the
+        // engine.shared struct (so that after the match statement, the helpers
+        // can update their local shared state in multithreaded search)
         match commands.next() {
             //// Option: Hash
             Some(cmd) if cmd.eq_ignore_ascii_case("hash") => {
@@ -395,6 +404,7 @@ impl UCI {
 
                 Some(_) | None => {
                     uci_print!("Invalid option type");
+                    return;
                 }
             },
 
@@ -408,12 +418,18 @@ impl UCI {
                 let _ = cmd;
 
                 uci_print!("Invalid option");
+                return;
             }
 
             None => {
                 uci_print!("No options specified");
+                return;
             }
         }
+
+        // Updating the helpers so that any changes in the shared states reflect directly here
+        let engine = self.engine.lock().unwrap();
+        *self.helpers.lock().unwrap() = (1..self.num_threads).map(|id| engine.child(id)).collect();
     }
 
     /// Returns true if there is a valid option name available
