@@ -85,10 +85,7 @@ impl TTPacked {
             | ((u16_score as u64) << TTPacked::SCORE_SHIFT)
             | ((entry.age as u64) << TTPacked::AGE_SHIFT);
 
-        TTPacked {
-            key: entry.key,
-            info,
-        }
+        TTPacked { key: entry.key, info }
     }
 
     #[inline(always)]
@@ -133,10 +130,7 @@ pub struct AtomicTTEntry {
 impl AtomicTTEntry {
     #[inline(always)]
     pub const fn new() -> Self {
-        Self {
-            info: AtomicU64::new(0),
-            key: AtomicU64::new(0),
-        }
+        Self { info: AtomicU64::new(0), key: AtomicU64::new(0) }
     }
 
     #[inline(always)]
@@ -166,9 +160,7 @@ pub struct TTBucket {
 
 impl Default for TTBucket {
     fn default() -> Self {
-        Self {
-            slots: std::array::from_fn(|_| AtomicTTEntry::new()),
-        }
+        Self { slots: std::array::from_fn(|_| AtomicTTEntry::new()) }
     }
 }
 
@@ -200,11 +192,7 @@ impl TranspositionTable {
             table.push(TTBucket::default());
         }
 
-        Self {
-            table,
-            generation: AtomicU8::new(0),
-            mask: num_buckets - 1,
-        }
+        Self { table, generation: AtomicU8::new(0), mask: num_buckets - 1 }
     }
 
     #[inline(always)]

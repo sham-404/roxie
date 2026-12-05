@@ -5,8 +5,10 @@ use crate::{
     search::init_lmr_table, uci::UCI, zobrist::init_zobrist,
 };
 
+mod bench;
 mod board;
 mod r#const;
+mod datagen;
 mod engine;
 mod evaluation;
 mod items;
@@ -32,6 +34,15 @@ fn init_all() {
 }
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+
+    if let Some(cmd) = args.next() {
+        if cmd == "bench" {
+            bench::run_bench();
+            return;
+        }
+    }
+
     init_all();
     let mut uci = UCI::new();
     uci.uci_loop();

@@ -36,11 +36,7 @@ impl Piece {
 
     #[inline(always)]
     pub fn get_color_idx(p: PieceInfo) -> usize {
-        if p & Self::COLOR_MASK == Piece::WHITE {
-            WHITE
-        } else {
-            BLACK
-        }
+        if p & Self::COLOR_MASK == Piece::WHITE { WHITE } else { BLACK }
     }
 
     /// idx 0-5 -> White Pawn to King
@@ -66,10 +62,7 @@ impl Piece {
 
     #[inline(always)]
     pub fn enemy(color: PieceInfo) -> PieceInfo {
-        debug_assert!(
-            color == color & Self::COLOR_MASK,
-            "ts is not even a color dawg"
-        );
+        debug_assert!(color == color & Self::COLOR_MASK, "ts is not even a color dawg");
         color ^ 0b11000
     }
 
@@ -93,11 +86,7 @@ impl Piece {
     }
 
     pub fn from_char(c: char) -> Option<PieceInfo> {
-        let color = if c.is_uppercase() {
-            Self::WHITE
-        } else {
-            Self::BLACK
-        };
+        let color = if c.is_uppercase() { Self::WHITE } else { Self::BLACK };
         let t = match c.to_ascii_uppercase() {
             'P' => Self::PAWN,
             'N' => Self::KNIGHT,
@@ -108,25 +97,6 @@ impl Piece {
             _ => return None,
         };
         Some(color | t)
-    }
-
-    pub fn to_glyph(p: PieceInfo) -> &'static str {
-        match p {
-            0b01001 => "♟", // White Pawn
-            0b01010 => "♞", // White Knight
-            0b01011 => "♝", // White Bishop
-            0b01100 => "♜", // White Rook
-            0b01101 => "♛", // White Queen
-            0b01110 => "♚", // White King
-
-            0b10001 => "♙", // Black Pawn (inverted for terminal contrast usually)
-            0b10010 => "♘",
-            0b10011 => "♗",
-            0b10100 => "♖",
-            0b10101 => "♕",
-            0b10110 => "♔",
-            _ => " ",
-        }
     }
 }
 
@@ -276,11 +246,7 @@ impl Move {
         let mut move_list = board.gen_moves();
         board.filter_illegal(&mut move_list);
 
-        move_list
-            .as_slice()
-            .iter()
-            .copied()
-            .find(|&mv| mv.to_coord() == mv_str)
+        move_list.as_slice().iter().copied().find(|&mv| mv.to_coord() == mv_str)
     }
 }
 
@@ -291,7 +257,6 @@ pub struct Undo {
     pub prev_castling_rights: CastlingRights,
     pub prev_halfmove_clock: usize,
     pub prev_pawn_hash: u64,
-    pub prev_minor_hash: u64,
     pub prev_major_hash: u64,
     pub prev_non_pawn_hash: u64,
     pub prev_material_hash: u64,
@@ -306,7 +271,6 @@ impl Undo {
         ensq: Option<u8>,
         halfmove_clock: usize,
         pawn_hash: u64,
-        minor_hash: u64,
         major_hash: u64,
         non_pawn_hash: u64,
         material_hash: u64,
@@ -319,7 +283,6 @@ impl Undo {
             prev_castling_rights: castling,
             prev_halfmove_clock: halfmove_clock,
             prev_pawn_hash: pawn_hash,
-            prev_minor_hash: minor_hash,
             prev_major_hash: major_hash,
             prev_non_pawn_hash: non_pawn_hash,
             prev_material_hash: material_hash,
@@ -340,11 +303,7 @@ pub struct MoveList {
 impl MoveList {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            moves: [Move::NULL; MAX_MOVES],
-            score: [0i32; MAX_MOVES],
-            len: 0,
-        }
+        Self { moves: [Move::NULL; MAX_MOVES], score: [0i32; MAX_MOVES], len: 0 }
     }
 
     #[inline(always)]
@@ -389,6 +348,11 @@ impl MoveList {
         self.len
     }
 
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     pub fn clear(&mut self) {
         self.len = 0;
     }
@@ -409,10 +373,7 @@ pub struct GameHistory {
 
 impl GameHistory {
     pub fn new() -> Self {
-        Self {
-            stack: [0; 1024],
-            len: 0,
-        }
+        Self { stack: [0; 1024], len: 0 }
     }
 
     #[inline(always)]

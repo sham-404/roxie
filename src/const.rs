@@ -10,6 +10,8 @@ pub const BQ: u8 = 0b1000;
 pub const WK_START_POS: usize = 4;
 pub const BK_START_POS: usize = 60;
 
+pub const VALUE_ZERO: i16 = 0;
+
 pub const MAX_PLY: usize = 128;
 pub const INF: i16 = 27_500;
 pub const MATE: i16 = 27_000;

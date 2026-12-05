@@ -92,43 +92,27 @@ pub static ROOK_ATTACKS: LazyLock<Vec<Vec<u64>>> = LazyLock::new(init_rook_atk);
 pub static BISHOP_ATTACKS: LazyLock<Vec<Vec<u64>>> = LazyLock::new(init_bishop_atk);
 
 pub static BISHOP_MAGIC_STORE: LazyLock<[Magic; 64]> = LazyLock::new(|| {
-    let mut magics = [Magic {
-        mask: 0,
-        multiplier: 0,
-        shift: 0,
-    }; 64];
+    let mut magics = [Magic { mask: 0, multiplier: 0, shift: 0 }; 64];
 
     for sq in 0..64 {
         let multiplier = BISHOP_MAGICS[sq];
         let mask = BISHOP_MASKS[sq];
         let shift = 64 - BISHOP_MASKS[sq].count_ones() as u8;
 
-        magics[sq] = Magic {
-            multiplier,
-            mask,
-            shift,
-        };
+        magics[sq] = Magic { multiplier, mask, shift };
     }
     magics
 });
 
 pub static ROOK_MAGIC_STORE: LazyLock<[Magic; 64]> = LazyLock::new(|| {
-    let mut magics = [Magic {
-        mask: 0,
-        multiplier: 0,
-        shift: 0,
-    }; 64];
+    let mut magics = [Magic { mask: 0, multiplier: 0, shift: 0 }; 64];
 
     for sq in 0..64 {
         let multiplier = ROOK_MAGICS[sq];
         let mask = ROOK_MASKS[sq];
         let shift = 64 - ROOK_MASKS[sq].count_ones() as u8;
 
-        magics[sq] = Magic {
-            multiplier,
-            mask,
-            shift,
-        };
+        magics[sq] = Magic { multiplier, mask, shift };
     }
     magics
 });

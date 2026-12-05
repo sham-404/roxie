@@ -40,16 +40,8 @@ pub fn init_ray_tables() {
                 between[i][j] = get_bishop_move_bits(i, mask(j)) & get_bishop_move_bits(j, mask(i));
 
                 // Trace the exact single diagonal line
-                let r_step = if (j / 8) as i32 > (i / 8) as i32 {
-                    1
-                } else {
-                    -1
-                };
-                let f_step = if (j % 8) as i32 > (i % 8) as i32 {
-                    1
-                } else {
-                    -1
-                };
+                let r_step = if (j / 8) as i32 > (i / 8) as i32 { 1 } else { -1 };
+                let f_step = if (j % 8) as i32 > (i % 8) as i32 { 1 } else { -1 };
 
                 let mut line = 0u64;
                 let mut r = (i / 8) as i32;
@@ -91,6 +83,8 @@ pub fn pop_lsb(bb: &mut u64) -> Option<usize> {
     Some(sq)
 }
 
+/// Returns the bitmask on the given index
+/// returns 1 << idx
 #[inline(always)]
 pub fn mask(idx: usize) -> u64 {
     1u64 << idx
@@ -114,31 +108,6 @@ pub fn compute_pawn_hash(board: &Board) -> u64 {
     hash
 }
 
-pub fn compute_minor_hash(board: &Board) -> u64 {
-    let mut hash = 0;
-    let zob = ZOBRIST_TABLE.get().unwrap();
-
-    // pieces
-    let white_knight_idx = Piece::to_idx(Piece::WHITE | Piece::KNIGHT);
-    let black_knight_idx = Piece::to_idx(Piece::BLACK | Piece::KNIGHT);
-    let white_bishop_idx = Piece::to_idx(Piece::WHITE | Piece::BISHOP);
-    let black_bishop_idx = Piece::to_idx(Piece::BLACK | Piece::BISHOP);
-    for piece in [
-        white_knight_idx,
-        black_knight_idx,
-        white_bishop_idx,
-        black_bishop_idx,
-    ] {
-        let mut bb = board.bitboards[piece];
-
-        while let Some(sq) = pop_lsb(&mut bb) {
-            hash ^= zob[piece][sq];
-        }
-    }
-
-    hash
-}
-
 pub fn compute_major_hash(board: &Board) -> u64 {
     let mut hash = 0;
     let zob = ZOBRIST_TABLE.get().unwrap();
@@ -148,12 +117,7 @@ pub fn compute_major_hash(board: &Board) -> u64 {
     let black_rook_idx = Piece::to_idx(Piece::BLACK | Piece::ROOK);
     let white_queen_idx = Piece::to_idx(Piece::WHITE | Piece::QUEEN);
     let black_queen_idx = Piece::to_idx(Piece::BLACK | Piece::QUEEN);
-    for piece in [
-        white_rook_idx,
-        black_rook_idx,
-        white_queen_idx,
-        black_queen_idx,
-    ] {
+    for piece in [white_rook_idx, black_rook_idx, white_queen_idx, black_queen_idx] {
         let mut bb = board.bitboards[piece];
 
         while let Some(sq) = pop_lsb(&mut bb) {
@@ -269,12 +233,12 @@ pub struct Board {
     en_passant: Option<u8>,
     hash: u64,
     pawn_hash: u64,
-    minor_hash: u64,
     major_hash: u64,
     non_pawn_hash: u64,
     material_hash: u64,
     king_hash: u64,
     halfmove_clock: usize,
+    fullmove_clock: usize,
 
     game_phase: i32,
 }
@@ -294,12 +258,12 @@ impl Board {
             en_passant: None,
             hash: 0,
             pawn_hash: 0,
-            minor_hash: 0,
             major_hash: 0,
             non_pawn_hash: 0,
             material_hash: 0,
             king_hash: 0,
             halfmove_clock: 0,
+            fullmove_clock: 1,
             game_phase: 0,
         }
     }
@@ -326,10 +290,10 @@ impl Board {
         bitboards[Piece::to_idx(Piece::BLACK | Piece::KING)] = 0x1000000000000000;
 
         board.halfmove_clock = 0;
+        board.fullmove_clock = 1;
         board.bitboards = bitboards;
         board.hash = compute_hash(&board);
         board.pawn_hash = compute_pawn_hash(&board);
-        board.minor_hash = compute_minor_hash(&board);
         board.major_hash = compute_major_hash(&board);
         board.non_pawn_hash = compute_non_pawn_hash(&board);
         board.material_hash = compute_material_hash(&board);
@@ -356,6 +320,7 @@ impl Board {
         let castling_part = parts.next().expect("Invalid FEN");
         let ep_part = parts.next().expect("Invalid FEN");
         let half_move = parts.next();
+        let full_move = parts.next();
 
         let mut rank: i32 = 7;
         let mut file: i32 = 0;
@@ -415,11 +380,15 @@ impl Board {
             None => board.halfmove_clock = 0,
         }
 
+        match full_move {
+            Some(count) => board.fullmove_clock = count.parse::<usize>().unwrap_or(1),
+            None => board.fullmove_clock = 1,
+        }
+
         board.build_occupancy();
         board.build_mailbox();
         board.hash = compute_hash(&board);
         board.pawn_hash = compute_pawn_hash(&board);
-        board.minor_hash = compute_minor_hash(&board);
         board.major_hash = compute_major_hash(&board);
         board.non_pawn_hash = compute_non_pawn_hash(&board);
         board.material_hash = compute_material_hash(&board);
@@ -447,11 +416,7 @@ impl Board {
         // Detecting captures
         let mut captured_sq = to;
         if flag == MoveFlag::EN_PASSANT {
-            captured_sq = if self.side_to_move == Color::White {
-                to - 8
-            } else {
-                to + 8
-            };
+            captured_sq = if self.side_to_move == Color::White { to - 8 } else { to + 8 };
         }
         let captured = self.piece_on(captured_sq);
 
@@ -462,7 +427,6 @@ impl Board {
             self.en_passant,
             self.halfmove_clock,
             self.pawn_hash,
-            self.minor_hash,
             self.major_hash,
             self.non_pawn_hash,
             self.material_hash,
@@ -476,7 +440,6 @@ impl Board {
         if piece_type == Piece::PAWN {
             self.pawn_hash ^= zob[piece_idx][from];
         } else if piece_type == Piece::KNIGHT || piece_type == Piece::BISHOP {
-            self.minor_hash ^= zob[piece_idx][from];
             self.non_pawn_hash ^= zob[piece_idx][from];
         } else if piece_type == Piece::ROOK || piece_type == Piece::QUEEN {
             self.major_hash ^= zob[piece_idx][from];
@@ -496,6 +459,11 @@ impl Board {
             self.halfmove_clock += 1;
         }
 
+        // update fullmove_clock
+        if self.side_to_move == Color::Black {
+            self.fullmove_clock += 1;
+        }
+
         // Handling captures
         if captured != Piece::NONE {
             let cap_idx = Piece::to_idx(captured);
@@ -505,7 +473,6 @@ impl Board {
             } else if Piece::get_type(captured) == Piece::KNIGHT
                 || Piece::get_type(captured) == Piece::BISHOP
             {
-                self.minor_hash ^= zob[cap_idx][captured_sq];
                 self.non_pawn_hash ^= zob[cap_idx][captured_sq];
             } else if Piece::get_type(captured) == Piece::ROOK
                 || Piece::get_type(captured) == Piece::QUEEN
@@ -535,18 +502,13 @@ impl Board {
             self.remove_piece(cur_piece, to);
             // Note: piece is already XORed out of 'from', so we just XOR the promo piece into 'to'
             let promo_type = flag.0 & MoveFlag::PIECE_BIT;
-            let color_bit = if self.side_to_move == Color::White {
-                Piece::WHITE
-            } else {
-                Piece::BLACK
-            };
+            let color_bit =
+                if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
             let promo_pieces = [Piece::KNIGHT, Piece::BISHOP, Piece::ROOK, Piece::QUEEN];
             let promo_piece = color_bit | promo_pieces[promo_type as usize];
 
             self.hash ^= zob[Piece::to_idx(promo_piece)][to]; // Update zobrist for promo
-            if promo_type == 0 || promo_type == 1 {
-                self.minor_hash ^= zob[Piece::to_idx(promo_piece)][to];
-            } else {
+            if !(promo_type == 0 || promo_type == 1) {
                 self.major_hash ^= zob[Piece::to_idx(promo_piece)][to];
             }
             self.non_pawn_hash ^= zob[Piece::to_idx(promo_piece)][to];
@@ -563,7 +525,6 @@ impl Board {
             if piece_type == Piece::PAWN {
                 self.pawn_hash ^= zob[piece_idx][to];
             } else if piece_type == Piece::KNIGHT || piece_type == Piece::BISHOP {
-                self.minor_hash ^= zob[piece_idx][to];
                 self.non_pawn_hash ^= zob[piece_idx][to];
             } else if piece_type == Piece::ROOK || piece_type == Piece::QUEEN {
                 self.major_hash ^= zob[piece_idx][to];
@@ -577,11 +538,8 @@ impl Board {
         if flag.is_castle() {
             let is_black = (cur_piece & Piece::BLACK) != 0;
             let king_pos = if is_black { BK_START_POS } else { WK_START_POS };
-            let r_pce = if is_black {
-                Piece::BLACK | Piece::ROOK
-            } else {
-                Piece::WHITE | Piece::ROOK
-            };
+            let r_pce =
+                if is_black { Piece::BLACK | Piece::ROOK } else { Piece::WHITE | Piece::ROOK };
             let r_idx = Piece::to_idx(r_pce);
 
             if flag == MoveFlag::KING_CASTLE {
@@ -626,36 +584,11 @@ impl Board {
         self.hash ^= *side_key; // Update zobrist for side
 
         debug_assert_eq!(self.hash, compute_hash(self), "Zobrist mismatch");
-        debug_assert_eq!(
-            self.pawn_hash,
-            compute_pawn_hash(self),
-            "Pawn hash mismatch"
-        );
-        debug_assert_eq!(
-            self.minor_hash,
-            compute_minor_hash(self),
-            "Minor hash mismatch"
-        );
-        debug_assert_eq!(
-            self.major_hash,
-            compute_major_hash(self),
-            "Major hash mismatch"
-        );
-        debug_assert_eq!(
-            self.non_pawn_hash,
-            compute_non_pawn_hash(self),
-            "Non-pawn hash mismatch"
-        );
-        debug_assert_eq!(
-            self.material_hash,
-            compute_material_hash(self),
-            "Material hash mismatch"
-        );
-        debug_assert_eq!(
-            self.king_hash,
-            compute_king_hash(self),
-            "King hash mismatch"
-        );
+        debug_assert_eq!(self.pawn_hash, compute_pawn_hash(self), "Pawn hash mismatch");
+        debug_assert_eq!(self.major_hash, compute_major_hash(self), "Major hash mismatch");
+        debug_assert_eq!(self.non_pawn_hash, compute_non_pawn_hash(self), "Non-pawn hash mismatch");
+        debug_assert_eq!(self.material_hash, compute_material_hash(self), "Material hash mismatch");
+        debug_assert_eq!(self.king_hash, compute_king_hash(self), "King hash mismatch");
 
         undo
     }
@@ -666,10 +599,7 @@ impl Board {
         let flag = mov.flag();
         let cur_piece = self.piece_on(to);
 
-        debug_assert!(
-            cur_piece != Piece::NONE,
-            "undo_move(): piece is not on mov.to"
-        );
+        debug_assert!(cur_piece != Piece::NONE, "undo_move(): piece is not on mov.to");
 
         // move piece back
         self.move_piece_quiet(to, from);
@@ -678,17 +608,11 @@ impl Board {
         if flag.is_capture() {
             let mut cap_sq = to;
             if flag == MoveFlag::EN_PASSANT {
-                cap_sq = if Piece::get_color(undo.captured) == Piece::BLACK {
-                    to - 8
-                } else {
-                    to + 8
-                };
+                cap_sq =
+                    if Piece::get_color(undo.captured) == Piece::BLACK { to - 8 } else { to + 8 };
             }
 
-            debug_assert!(
-                undo.captured != Piece::NONE,
-                "Capture without captured piece"
-            );
+            debug_assert!(undo.captured != Piece::NONE, "Capture without captured piece");
             self.add_piece(undo.captured, cap_sq);
         }
 
@@ -725,23 +649,25 @@ impl Board {
         self.halfmove_clock = undo.prev_halfmove_clock;
         self.hash = undo.prev_hash;
         self.pawn_hash = undo.prev_pawn_hash;
-        self.minor_hash = undo.prev_minor_hash;
         self.major_hash = undo.prev_major_hash;
         self.non_pawn_hash = undo.prev_non_pawn_hash;
         self.material_hash = undo.prev_material_hash;
         self.king_hash = undo.prev_king_hash;
 
         self.side_to_move = self.side_to_move.opponent();
+
+        if self.side_to_move == Color::Black {
+            self.fullmove_clock -= 1;
+        }
     }
 
+    /// Checks whether the given position of a square (as index) is being
+    /// attacked. cur_color defines the own_color of the square, and the
+    /// attacker is considered as the opponent of it.
     fn is_square_atacked(&self, pos: usize, cur_color: &Color) -> bool {
         let all_occ = self.all_occ();
 
-        let color = if cur_color == &Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if cur_color == &Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let enemy_col = Piece::enemy(color);
 
@@ -790,6 +716,7 @@ impl Board {
         en_pawn & possible_pawn_atk_sq != 0
     }
 
+    /// Check whether the current player is in check
     #[inline(always)]
     pub fn in_check(&self) -> bool {
         let color = match self.side_to_move {
@@ -803,6 +730,8 @@ impl Board {
         )
     }
 
+    /// checks whether the given move gives a check to the opponent.
+    /// This assumes the `mv` is pseudo legal.
     pub fn gives_check(&mut self, mv: Move) -> bool {
         debug_assert!(self.occupancy[BOTH] & (1u64 << mv.from()) != 0);
 
@@ -821,11 +750,7 @@ impl Board {
         // Detecting captures
         let mut captured_sq = to;
         if flag == MoveFlag::EN_PASSANT {
-            captured_sq = if color == Piece::WHITE {
-                to - 8
-            } else {
-                to + 8
-            };
+            captured_sq = if color == Piece::WHITE { to - 8 } else { to + 8 };
         }
         let captured = self.piece_on(captured_sq);
 
@@ -1026,6 +951,11 @@ impl Board {
     }
 
     #[inline(always)]
+    pub fn fullmove_clock(&self) -> usize {
+        self.fullmove_clock
+    }
+
+    #[inline(always)]
     pub fn piece_on(&self, sq: usize) -> PieceInfo {
         self.mailbox[sq]
     }
@@ -1044,11 +974,7 @@ impl Board {
         self.en_passant = None;
         self.side_to_move = self.side_to_move.opponent();
 
-        debug_assert_eq!(
-            self.hash,
-            compute_hash(self),
-            "make_null_move: Zobrist mismatch"
-        );
+        debug_assert_eq!(self.hash, compute_hash(self), "make_null_move: Zobrist mismatch");
 
         old_epsq
     }
@@ -1065,11 +991,7 @@ impl Board {
             self.hash ^= ep_keys[(ep_sq as usize) % 8];
         }
 
-        debug_assert_eq!(
-            self.hash,
-            compute_hash(self),
-            "unmake_null_move: Zobrist mismatch"
-        );
+        debug_assert_eq!(self.hash, compute_hash(self), "unmake_null_move: Zobrist mismatch");
     }
 }
 
@@ -1201,11 +1123,6 @@ impl Board {
     }
 
     #[inline(always)]
-    pub fn get_minor_hash(&self) -> u64 {
-        self.minor_hash
-    }
-
-    #[inline(always)]
     pub fn get_major_hash(&self) -> u64 {
         self.major_hash
     }
@@ -1260,19 +1177,13 @@ impl Board {
 
     #[inline(always)]
     pub fn bb(&self, piece: PieceInfo) -> u64 {
-        debug_assert!(
-            piece != Piece::NONE,
-            "Attempted to get a bitboard of Piece::NONE"
-        );
+        debug_assert!(piece != Piece::NONE, "Attempted to get a bitboard of Piece::NONE");
         self.bitboards[Piece::to_idx(piece)]
     }
 
     #[inline(always)]
     pub fn mut_bb(&mut self, piece: PieceInfo) -> &mut u64 {
-        debug_assert!(
-            piece != Piece::NONE,
-            "Attempted to get mutable bitboard of Piece::NONE"
-        );
+        debug_assert!(piece != Piece::NONE, "Attempted to get mutable bitboard of Piece::NONE");
 
         &mut self.bitboards[Piece::to_idx(piece)]
     }
@@ -1280,6 +1191,8 @@ impl Board {
 
 ////////// Move generations
 impl Board {
+    /// Generates pseudo legal moves for the current position and
+    /// returns the [`MoveList`] with it
     pub fn gen_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
 
@@ -1299,11 +1212,7 @@ impl Board {
     pub fn gen_quiet_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let own_occ = self.occ(&self.side_to_move);
         let enemy_occ = self.occ(&self.side_to_move.opponent());
@@ -1427,11 +1336,7 @@ impl Board {
 
     pub fn gen_cap_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let all_occ = self.all_occ();
         let opp_occ = self.occ(&self.side_to_move.opponent());
@@ -1551,13 +1456,10 @@ impl Board {
         moves
     }
 
+    /// Generates Captures and Promotion Moves
     pub fn gen_tactical_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let all_occ = self.all_occ();
         let opp_occ = self.occ(&self.side_to_move.opponent());
@@ -1711,11 +1613,7 @@ impl Board {
     }
 
     pub fn gen_king_moves(&self, moves: &mut MoveList) {
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let king = color | Piece::KING;
 
@@ -1742,11 +1640,7 @@ impl Board {
     }
 
     pub fn gen_knight_moves(&self, moves: &mut MoveList) {
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let knight = color | Piece::KNIGHT;
 
@@ -1774,20 +1668,8 @@ impl Board {
 
     pub fn gen_pawn_moves(&self, moves: &mut MoveList) {
         let (pawn, start_pos, end_pos, attacks, dir) = match self.side_to_move {
-            Color::White => (
-                Piece::WHITE | Piece::PAWN,
-                RANK2,
-                RANK8,
-                WHITE_PAWN_ATTACKS,
-                8i8,
-            ),
-            Color::Black => (
-                Piece::BLACK | Piece::PAWN,
-                RANK7,
-                RANK1,
-                BLACK_PAWN_ATTACKS,
-                -8i8,
-            ),
+            Color::White => (Piece::WHITE | Piece::PAWN, RANK2, RANK8, WHITE_PAWN_ATTACKS, 8i8),
+            Color::Black => (Piece::BLACK | Piece::PAWN, RANK7, RANK1, BLACK_PAWN_ATTACKS, -8i8),
         };
 
         let pawn_bb = self.bb(pawn);
@@ -1883,11 +1765,7 @@ impl Board {
         let enemy_occ = self.occ(&self.side_to_move.opponent());
         let all_occ = self.all_occ();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let bishop = color | Piece::BISHOP;
         let mut bb = self.bb(bishop);
@@ -1913,11 +1791,7 @@ impl Board {
         let enemy_occ = self.occ(&self.side_to_move.opponent());
         let all_occ = self.all_occ();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let rook = color | Piece::ROOK;
         let mut bb = self.bb(rook);
@@ -1943,11 +1817,7 @@ impl Board {
         let enemy_occ = self.occ(&self.side_to_move.opponent());
         let all_occ = self.all_occ();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let queen = color | Piece::QUEEN;
         let mut bb = self.bb(queen);
@@ -2018,11 +1888,7 @@ impl Board {
 
     fn _gen_attack_map(&self, side_to_map: Color) -> u64 {
         let mut move_bits = 0u64;
-        let color = if side_to_map == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if side_to_map == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let all_occ = self.all_occ();
 
@@ -2109,11 +1975,7 @@ impl Board {
         // Detecting captures
         let mut captured_sq = to;
         if flag == MoveFlag::EN_PASSANT {
-            captured_sq = if color == Piece::WHITE {
-                to - 8
-            } else {
-                to + 8
-            };
+            captured_sq = if color == Piece::WHITE { to - 8 } else { to + 8 };
         }
         let captured = self.piece_on(captured_sq);
 
@@ -2194,11 +2056,7 @@ impl Board {
         let to = mv.to();
         let flag = mv.flag();
 
-        let piece_col = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let piece_col = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
         let king_sq = self.bb(piece_col | Piece::KING).trailing_zeros() as usize;
 
         // if king moved or it is en_passant, we fallback to relatively fast, bitboards
@@ -2243,13 +2101,11 @@ impl Board {
         true
     }
 
+    /// Returns checkers and pinned bitboards for the current
+    /// position as (`u64`, `u64`)
     pub fn checkers_and_pinned(&self) -> (u64, u64) {
         let us = self.side_to_move;
-        let piece_col = if us == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let piece_col = if us == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let enemy = Piece::enemy(piece_col);
 
@@ -2313,6 +2169,7 @@ impl Board {
         (checkers, pinned)
     }
 
+    /// Filters the illegal moves from the MoveList
     pub fn filter_illegal(&mut self, moves: &mut MoveList) {
         let mut last_legal_mv_idx: isize = -1;
         let (checkers, pinned) = self.checkers_and_pinned();
@@ -2379,6 +2236,9 @@ impl Board {
         PIECE_VALS[idx]
     }
 
+    /// Returns the current game phase for a given position.
+    /// Ranges from 0 to 24, where 0 means very end and 24 means
+    /// very start of the game
     fn init_game_phase(&mut self) {
         let mut game_phase = 0;
         let mut all_occ = self.all_occ();
@@ -2393,113 +2253,111 @@ impl Board {
     }
 }
 
-////////// Debugging board (enhanced)
-
-#[allow(dead_code)]
+////////// Debugging board
 impl Board {
-    pub fn render_board_debug(&self, cursor: u64, selected: u64, moves: u64) -> Vec<String> {
-        let mut lines = Vec::new();
-
-        // Top border
-        let mut top = String::from("   ");
-        for file in 0..8 {
-            if file == 0 {
-                top.push_str("┌───");
-            } else {
-                top.push_str("┬───");
-            }
-        }
-        top.push('┐');
-        lines.push(top);
+    fn render(&self) -> String {
+        let mut out = String::with_capacity(700);
+        out.push_str("   ┌───┬───┬───┬───┬───┬───┬───┬───┐\n");
 
         for rank in (0..8).rev() {
-            let mut row = format!("{}  ", rank + 1);
+            out.push(char::from_digit(rank as u32 + 1, 10).unwrap());
+            out.push_str("  ");
 
             for file in 0..8 {
                 let sq = rank * 8 + file;
-
-                let is_cursor = (cursor >> sq) & 1 == 1;
-                let is_selected = (selected >> sq) & 1 == 1;
-                let is_move = (moves >> sq) & 1 == 1;
-
-                let mut found = false;
+                let mut ch = ' ';
 
                 for i in 0..12 {
                     if (self.bitboards[i] >> sq) & 1 == 1 {
-                        let piece = Piece::from_idx(i);
-                        let glyph = Piece::to_glyph(piece);
-
-                        // Priority: cursor > selected > moves
-                        if is_cursor {
-                            row.push_str(&format!("│[{}]", glyph));
-                        } else if is_selected {
-                            row.push_str(&format!("│({})", glyph));
-                        } else if is_move {
-                            row.push_str(&format!("│ {}*", glyph));
-                        } else {
-                            row.push_str(&format!("│ {} ", glyph));
-                        }
-
-                        found = true;
+                        ch = Piece::to_char(Piece::from_idx(i));
                         break;
                     }
                 }
 
-                if !found {
-                    if is_cursor {
-                        row.push_str("│[ ]");
-                    } else if is_selected {
-                        row.push_str("│(*)");
-                    } else if is_move {
-                        row.push_str("│ * ");
-                    } else {
-                        row.push_str("│   ");
-                    }
-                }
+                out.push_str("│ ");
+                out.push(ch);
+                out.push(' ');
             }
-
-            row.push('│');
-            lines.push(row);
+            out.push_str("│\n");
 
             if rank > 0 {
-                let mut sep = String::from("   ");
-                for file in 0..8 {
-                    if file == 0 {
-                        sep.push_str("├───");
-                    } else {
-                        sep.push_str("┼───");
-                    }
-                }
-                sep.push('┤');
-                lines.push(sep);
+                out.push_str("   ├───┼───┼───┼───┼───┼───┼───┼───┤\n");
             }
         }
 
-        // Bottom border
-        let mut bottom = String::from("   ");
-        for file in 0..8 {
-            if file == 0 {
-                bottom.push_str("└───");
-            } else {
-                bottom.push_str("┴───");
-            }
-        }
-        bottom.push('┘');
-        lines.push(bottom);
-
-        lines.push("     a   b   c   d   e   f   g   h".to_string());
-
-        lines
+        out.push_str("   └───┴───┴───┴───┴───┴───┴───┴───┘\n");
+        out.push_str("     a   b   c   d   e   f   g   h\n");
+        out
     }
 
-    pub fn print_many(&self, boards: Vec<Vec<String>>) {
-        let height = boards[0].len();
+    pub fn print(&self) {
+        print!("{}", self.render());
+    }
 
-        for i in 0..height {
-            for board in &boards {
-                print!("{:<40} ", board[i]);
+    pub fn to_fen(&self) -> String {
+        let mut fen = String::with_capacity(96);
+
+        for rank in (0..8).rev() {
+            let mut empty = 0;
+
+            for file in 0..8 {
+                let piece = self.mailbox[rank * 8 + file];
+
+                if piece == Piece::NONE {
+                    empty += 1;
+                } else {
+                    if empty > 0 {
+                        fen.push(char::from_digit(empty, 10).unwrap());
+                        empty = 0;
+                    }
+                    fen.push(Piece::to_char(piece));
+                }
             }
-            println!();
+
+            if empty > 0 {
+                fen.push(char::from_digit(empty, 10).unwrap());
+            }
+
+            if rank > 0 {
+                fen.push('/');
+            }
         }
+
+        fen.push(' ');
+        fen.push(if self.side_to_move == Color::White { 'w' } else { 'b' });
+
+        fen.push(' ');
+        if self.castling.has_rights() {
+            if self.castling.white_kingside() {
+                fen.push('K');
+            }
+            if self.castling.white_queenside() {
+                fen.push('Q');
+            }
+            if self.castling.black_kingside() {
+                fen.push('k');
+            }
+            if self.castling.black_queenside() {
+                fen.push('q');
+            }
+        } else {
+            fen.push('-');
+        }
+
+        fen.push(' ');
+        match self.en_passant {
+            Some(sq) => {
+                fen.push((b'a' + sq % 8) as char);
+                fen.push((b'1' + sq / 8) as char);
+            }
+            None => fen.push('-'),
+        }
+
+        fen.push(' ');
+        fen.push_str(&self.halfmove_clock.to_string());
+        fen.push(' ');
+        fen.push_str(&self.fullmove_clock.to_string());
+
+        fen
     }
 }

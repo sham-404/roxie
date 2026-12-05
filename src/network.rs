@@ -3,10 +3,7 @@ use std::{
     sync::OnceLock,
 };
 
-#[cfg(all(
-    any(target_arch = "x86", target_arch = "x86_64"),
-    target_feature = "avx2"
-))]
+#[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
 use std::arch::x86_64::*;
 
 #[cfg(target_arch = "aarch64")]
@@ -83,10 +80,7 @@ impl Network {
     pub fn load(reader: &mut impl Read) -> Network {
         let mut magic = [0u8; MAGIC.len()];
         reader.read_exact(&mut magic).unwrap();
-        assert_eq!(
-            &magic, MAGIC,
-            "Magic header mismatch! Ensure this is the f32 export."
-        );
+        assert_eq!(&magic, MAGIC, "Magic header mismatch! Ensure this is the f32 export.");
 
         let mut read_i16 = |size: usize| -> Vec<i16> {
             let mut byte_buffer = vec![0u8; size * 2];
@@ -174,10 +168,7 @@ impl Network {
         acc
     }
 
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "avx2"
-    ))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     pub fn apply_single_update(acc: &mut [i16; HL1], w: &[i16], feat: usize, remove: bool) {
         unsafe { Self::apply_single_update_avx2(acc, w, feat, remove) };
     }
@@ -188,20 +179,14 @@ impl Network {
     }
 
     #[cfg(not(any(
-        all(
-            any(target_arch = "x86", target_arch = "x86_64"),
-            target_feature = "avx2"
-        ),
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
     pub fn apply_single_update(acc: &mut [i16; HL1], w: &[i16], feat: usize, remove: bool) {
         Self::apply_single_update_scalar(acc, w, feat, remove);
     }
 
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "avx2"
-    ))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     #[target_feature(enable = "avx2")]
     unsafe fn apply_single_update_avx2(acc: &mut [i16; HL1], w: &[i16], feat: usize, remove: bool) {
         unsafe {
@@ -212,11 +197,7 @@ impl Network {
             while i < HL1 {
                 let a = _mm256_loadu_si256(acc_ptr.add(i) as *const __m256i);
                 let b = _mm256_loadu_si256(w_ptr.add(i) as *const __m256i);
-                let res = if remove {
-                    _mm256_sub_epi16(a, b)
-                } else {
-                    _mm256_add_epi16(a, b)
-                };
+                let res = if remove { _mm256_sub_epi16(a, b) } else { _mm256_add_epi16(a, b) };
                 _mm256_storeu_si256(acc_ptr.add(i) as *mut __m256i, res);
                 i += 16;
             }
@@ -233,11 +214,7 @@ impl Network {
             while i < HL1 {
                 let a = vld1q_s16(acc_ptr.add(i));
                 let b = vld1q_s16(w_ptr.add(i));
-                let res = if remove {
-                    vsubq_s16(a, b)
-                } else {
-                    vaddq_s16(a, b)
-                };
+                let res = if remove { vsubq_s16(a, b) } else { vaddq_s16(a, b) };
                 vst1q_s16(acc_ptr.add(i), res);
                 i += 8;
             }
@@ -245,10 +222,7 @@ impl Network {
     }
 
     #[cfg(not(any(
-        all(
-            any(target_arch = "x86", target_arch = "x86_64"),
-            target_feature = "avx2"
-        ),
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
     fn apply_single_update_scalar(acc: &mut [i16; HL1], w: &[i16], feat: usize, remove: bool) {
@@ -344,13 +318,8 @@ impl Network {
         (buf.fc4[0] as f32 / Q) * 400.0
     }
 
-    // ==============================================================================
     // SIMD SCReLU
-    // ==============================================================================
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "avx2"
-    ))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     pub fn screlu(layer: &mut [i16]) {
         unsafe { Self::screlu_avx2(layer) };
     }
@@ -361,20 +330,14 @@ impl Network {
     }
 
     #[cfg(not(any(
-        all(
-            any(target_arch = "x86", target_arch = "x86_64"),
-            target_feature = "avx2"
-        ),
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
     pub fn screlu(layer: &mut [i16]) {
         Self::screlu_scalar(layer);
     }
 
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "avx2"
-    ))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     #[target_feature(enable = "avx2")]
     unsafe fn screlu_avx2(layer: &mut [i16]) {
         unsafe {
@@ -452,10 +415,7 @@ impl Network {
     }
 
     #[cfg(not(any(
-        all(
-            any(target_arch = "x86", target_arch = "x86_64"),
-            target_feature = "avx2"
-        ),
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
     fn screlu_scalar(layer: &mut [i16]) {
@@ -471,13 +431,8 @@ impl Network {
         }
     }
 
-    // ==============================================================================
     // SIMD LINEAR LAYER
-    // ==============================================================================
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "avx2"
-    ))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     pub fn process_layer(
         inp_layer: &[i16],
         out_layer: &mut [i16],
@@ -500,10 +455,7 @@ impl Network {
     }
 
     #[cfg(not(any(
-        all(
-            any(target_arch = "x86", target_arch = "x86_64"),
-            target_feature = "avx2"
-        ),
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
     pub fn process_layer(
@@ -516,10 +468,7 @@ impl Network {
         Self::process_layer_scalar(inp_layer, out_layer, weight, bias, to_quantize)
     }
 
-    #[cfg(all(
-        any(target_arch = "x86", target_arch = "x86_64"),
-        target_feature = "avx2"
-    ))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     #[target_feature(enable = "avx2")]
     unsafe fn process_layer_avx2(
         inp_layer: &[i16],
@@ -546,10 +495,8 @@ impl Network {
                     i += 16;
                 }
 
-                let acc_128 = _mm_add_epi32(
-                    _mm256_castsi256_si128(acc),
-                    _mm256_extracti128_si256(acc, 1),
-                );
+                let acc_128 =
+                    _mm_add_epi32(_mm256_castsi256_si128(acc), _mm256_extracti128_si256(acc, 1));
                 let mut sums = [0i32; 4];
                 _mm_storeu_si128(sums.as_mut_ptr() as *mut __m128i, acc_128);
                 let mut dot = sums[0] + sums[1] + sums[2] + sums[3];
@@ -561,11 +508,7 @@ impl Network {
                 }
 
                 let b = *bias.get_unchecked(neuron_idx) as i32;
-                let val = b + if to_quantize {
-                    (dot + (1 << (QP - 1))) >> QP
-                } else {
-                    dot
-                };
+                let val = b + if to_quantize { (dot + (1 << (QP - 1))) >> QP } else { dot };
 
                 *out_layer.get_unchecked_mut(neuron_idx) = val.clamp(-32768, 32767) as i16;
             }
@@ -608,21 +551,14 @@ impl Network {
                 }
 
                 let b = *bias.get_unchecked(neuron_idx) as i32;
-                let val = b + if to_quantize {
-                    (dot + (1 << (QP - 1))) >> QP
-                } else {
-                    dot
-                };
+                let val = b + if to_quantize { (dot + (1 << (QP - 1))) >> QP } else { dot };
                 *out_layer.get_unchecked_mut(neuron_idx) = val.clamp(-32768, 32767) as i16;
             }
         }
     }
 
     #[cfg(not(any(
-        all(
-            any(target_arch = "x86", target_arch = "x86_64"),
-            target_feature = "avx2"
-        ),
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
     fn process_layer_scalar(
@@ -647,11 +583,7 @@ impl Network {
                 }
 
                 let b = *bias.get_unchecked(neuron_idx) as i32;
-                let val = b + if to_quantize {
-                    (dot + (1 << (QP - 1))) >> QP
-                } else {
-                    dot
-                };
+                let val = b + if to_quantize { (dot + (1 << (QP - 1))) >> QP } else { dot };
 
                 *out_layer.get_unchecked_mut(neuron_idx) = val.clamp(-32768, 32767) as i16;
             }
@@ -784,12 +716,7 @@ pub struct EvalBuf {
 
 impl EvalBuf {
     pub fn new() -> EvalBuf {
-        EvalBuf {
-            fc1: [0; HL1 * 2],
-            fc2: [0; HL2],
-            fc3: [0; HL3],
-            fc4: [0; OUTPUT],
-        }
+        EvalBuf { fc1: [0; HL1 * 2], fc2: [0; HL2], fc3: [0; HL3], fc4: [0; OUTPUT] }
     }
 }
 

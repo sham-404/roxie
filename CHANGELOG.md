@@ -4,7 +4,7 @@ All notable changes to Roxie are documented in this file.
 
 ---
 
-### Unreleased
+### v0.7.0
 
 ### Added
 - Swapped HalfKP with 8 bucketed piece square based nnue

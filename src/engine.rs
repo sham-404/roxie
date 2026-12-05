@@ -84,6 +84,19 @@ impl Engine {
         }
     }
 
+    /// Assumes it is already a child of the base engine, and
+    /// contains valid thread id and shared state of it's own
+    pub fn inherit_game(&mut self, other: &Self) {
+        self.board = other.board;
+        self.game_history.clone_from(&other.game_history);
+    }
+
+    pub fn setup_pos(&mut self, fen: &str) {
+        self.board = Board::load_fen(fen);
+        self.game_history.clear();
+        self.game_history.push(self.board.get_hash());
+    }
+
     pub fn child(&self, thread_id: u16) -> Self {
         Self {
             board: self.board,
@@ -122,7 +135,10 @@ impl Engine {
         self.killers = Killers::new();
         self.eval_buf = EvalBuf::new();
         self.accumulators = Accumulators::new();
-        self.shared.reset();
+
+        if self.thread_id == 0 {
+            self.shared.reset();
+        }
     }
 
     #[inline(always)]
@@ -144,9 +160,7 @@ pub struct HistoryTable {
 
 impl HistoryTable {
     pub fn new() -> Self {
-        Self {
-            table: [[[0; 64]; 64]; 2],
-        }
+        Self { table: [[[0; 64]; 64]; 2] }
     }
 
     #[inline(always)]
@@ -175,9 +189,7 @@ pub struct Killers {
 impl Killers {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            table: [[Move::NULL; 2]; MAX_PLY],
-        }
+        Self { table: [[Move::NULL; 2]; MAX_PLY] }
     }
 
     #[inline(always)]
@@ -202,9 +214,7 @@ pub struct CountermoveTable {
 
 impl CountermoveTable {
     pub fn new() -> Self {
-        Self {
-            table: [[Move::NULL; 64]; 64],
-        }
+        Self { table: [[Move::NULL; 64]; 64] }
     }
 
     #[inline(always)]
@@ -235,9 +245,7 @@ pub struct ContinuationHistory {
 impl ContinuationHistory {
     pub fn new() -> Self {
         let table = vec![[0i16; 768]; 768];
-        Self {
-            table: table.into_boxed_slice().try_into().unwrap(),
-        }
+        Self { table: table.into_boxed_slice().try_into().unwrap() }
     }
 
     #[inline(always)]
@@ -294,10 +302,7 @@ pub struct EvalHistory {
 
 impl EvalHistory {
     pub fn new() -> Self {
-        Self {
-            evals: [0; MAX_PLY],
-            checks: [false; MAX_PLY],
-        }
+        Self { evals: [0; MAX_PLY], checks: [false; MAX_PLY] }
     }
 
     #[inline(always)]
@@ -341,9 +346,7 @@ pub struct CaptureHistory {
 
 impl CaptureHistory {
     pub fn new() -> Self {
-        Self {
-            table: [[[0; 64]; 6]; 12],
-        }
+        Self { table: [[[0; 64]; 6]; 12] }
     }
 
     #[inline(always)]
@@ -380,8 +383,6 @@ const CORR_SCALE: i32 = CORR_GRAIN as i32;
 pub struct CorrectionHistory {
     // [stm color][pawn_key % size]
     pawn_table: Box<[[i32; CORR_HIST_SIZE]; 2]>,
-    // [stm color][minor_key % size]
-    minor_table: Box<[[i32; CORR_HIST_SIZE]; 2]>,
     // [stm color][major_key % size]
     major_table: Box<[[i32; CORR_HIST_SIZE]; 2]>,
     // [stm color][non_pawn_key % size]
@@ -395,30 +396,11 @@ pub struct CorrectionHistory {
 impl CorrectionHistory {
     pub fn new() -> Self {
         Self {
-            pawn_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            minor_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            major_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            non_pawn_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            material_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            king_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
+            pawn_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            major_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            non_pawn_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            material_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            king_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
         }
     }
 
@@ -434,28 +416,24 @@ impl CorrectionHistory {
         &self,
         stm: usize,
         pawn_key: u64,
-        minor_key: u64,
         major_key: u64,
         non_pawn_key: u64,
         material_key: u64,
         king_key: u64,
     ) -> i32 {
         let pawn_idx = (pawn_key as usize) & (CORR_HIST_SIZE - 1);
-        let minor_idx = (minor_key as usize) & (CORR_HIST_SIZE - 1);
         let major_idx = (major_key as usize) & (CORR_HIST_SIZE - 1);
         let non_pawn_idx = (non_pawn_key as usize) & (CORR_HIST_SIZE - 1);
         let material_idx = (material_key as usize) & (CORR_HIST_SIZE - 1);
         let king_idx = (king_key as usize) & (CORR_HIST_SIZE - 1);
 
         let sum = param!(CORR_WEIGHT_PAWN) * self.pawn_table[stm][pawn_idx]
-            + param!(CORR_WEIGHT_MINOR) * self.minor_table[stm][minor_idx]
             + param!(CORR_WEIGHT_MAJOR) * self.major_table[stm][major_idx]
             + param!(CORR_WEIGHT_NON_PAWN) * self.non_pawn_table[stm][non_pawn_idx]
             + param!(CORR_WEIGHT_MATERIAL) * self.material_table[stm][material_idx]
             + param!(CORR_WEIGHT_KING) * self.king_table[stm][king_idx];
 
         let total = (param!(CORR_WEIGHT_PAWN)
-            + param!(CORR_WEIGHT_MINOR)
             + param!(CORR_WEIGHT_MAJOR)
             + param!(CORR_WEIGHT_NON_PAWN)
             + param!(CORR_WEIGHT_MATERIAL)
@@ -469,7 +447,6 @@ impl CorrectionHistory {
         &mut self,
         stm: usize,
         pawn_key: u64,
-        minor_key: u64,
         major_key: u64,
         non_pawn_key: u64,
         material_key: u64,
@@ -478,7 +455,6 @@ impl CorrectionHistory {
         depth: i32,
     ) {
         let pawn_idx = (pawn_key as usize) & (CORR_HIST_SIZE - 1);
-        let minor_idx = (minor_key as usize) & (CORR_HIST_SIZE - 1);
         let major_idx = (major_key as usize) & (CORR_HIST_SIZE - 1);
         let non_pawn_idx = (non_pawn_key as usize) & (CORR_HIST_SIZE - 1);
         let material_idx = (material_key as usize) & (CORR_HIST_SIZE - 1);
@@ -488,7 +464,6 @@ impl CorrectionHistory {
         let weight = (depth * depth + 2 * depth + 1).min(128);
 
         Self::blend(&mut self.pawn_table[stm][pawn_idx], err, weight);
-        Self::blend(&mut self.minor_table[stm][minor_idx], err, weight);
         Self::blend(&mut self.major_table[stm][major_idx], err, weight);
         Self::blend(&mut self.non_pawn_table[stm][non_pawn_idx], err, weight);
         Self::blend(&mut self.material_table[stm][material_idx], err, weight);
@@ -509,12 +484,7 @@ pub struct Accumulators {
 impl Accumulators {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            table: vec![[[0; HL1]; 2]; MAX_PLY]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-        }
+        Self { table: vec![[[0; HL1]; 2]; MAX_PLY].into_boxed_slice().try_into().unwrap() }
     }
 
     #[inline(always)]

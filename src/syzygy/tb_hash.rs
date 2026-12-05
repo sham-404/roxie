@@ -27,10 +27,7 @@ impl TBHash {
             table.push(AtomicU64::new(0));
         }
 
-        Self {
-            table: table.into_boxed_slice(),
-            mask: num_entries - 1,
-        }
+        Self { table: table.into_boxed_slice(), mask: num_entries - 1 }
     }
 
     #[inline(always)]

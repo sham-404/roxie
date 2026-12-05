@@ -12,6 +12,7 @@ use std::{
 use crate::{
     board::Board,
     r#const::{MAX_PLY, TB_WIN_IN_MAX_PLY},
+    datagen::game_play::{DatagenConfig, run_datagen},
     engine::{Engine, SharedState},
     items::Move,
     network::NETWORK,
@@ -37,6 +38,7 @@ macro_rules! uci_print {
 
 pub struct UCI {
     engine: Arc<Mutex<Box<Engine>>>,
+    helpers: Arc<Mutex<Vec<Engine>>>,
     stop_signal: Arc<AtomicBool>,
     search_handle: Option<JoinHandle<()>>,
 
@@ -51,6 +53,7 @@ impl UCI {
         let stop_signal = engine.lock().unwrap().shared.abort.clone();
         Self {
             engine,
+            helpers: Arc::new(Mutex::new(Vec::new())),
             stop_signal,
             search_handle: None,
             num_threads: 1,
@@ -109,11 +112,24 @@ impl UCI {
                         }
                     }
 
+                    "d" => {
+                        let engine = self.engine.lock().unwrap();
+                        engine.board.print();
+                        uci_print!("\nFen: {}", engine.board.to_fen());
+                        uci_print!(
+                            "Raw evaluation: {} cp",
+                            NETWORK.get().unwrap().evaluate(&engine.board).round() as i32
+                        );
+                    }
+
+                    "datagen" => {
+                        self.stop_search();
+                        self.handle_datagen(&mut words);
+                    }
+
                     "eval" => {
-                        let eval = NETWORK
-                            .get()
-                            .unwrap()
-                            .evaluate(&self.engine.lock().unwrap().board);
+                        let eval =
+                            NETWORK.get().unwrap().evaluate(&self.engine.lock().unwrap().board);
                         uci_print!("Raw Evaluation Score: {} cp", eval);
                     }
 
@@ -135,6 +151,9 @@ impl UCI {
                     "ucinewgame" => {
                         self.stop_search();
                         self.engine.lock().unwrap().reset();
+                        for helper_engine in self.helpers.lock().unwrap().iter_mut() {
+                            helper_engine.reset();
+                        }
                     }
 
                     "setoption" => self.handle_setoption(&mut words),
@@ -176,15 +195,13 @@ impl UCI {
         let go_ctrl = GoControl::parse(&mut args);
         let (stm, game_phase) = {
             let engine_guard = self.engine.lock().unwrap();
-            (
-                engine_guard.board.side_to_move(),
-                engine_guard.board.get_game_phase(),
-            )
+            (engine_guard.board.side_to_move(), engine_guard.board.get_game_phase())
         };
 
         let limits = SearchLimits::from_go(&go_ctrl, stm, game_phase);
 
         let thread_engine = Arc::clone(&self.engine);
+        let thread_helper_engines = Arc::clone(&self.helpers);
         let debug = self.debug;
         let stats = self.stats;
         let num_threads = self.num_threads;
@@ -192,6 +209,7 @@ impl UCI {
         self.search_handle = Some(thread::spawn(move || {
             // root engine, handles time and actual search (idx = 0)
             let mut base_engine = thread_engine.lock().unwrap();
+            let mut helper_engines = thread_helper_engines.lock().unwrap();
 
             // Helpers are spawned before thread 0 enters search_ids(), which is
             // the only place that normally clears the abort flag. Clear it here
@@ -200,12 +218,13 @@ impl UCI {
 
             let data = thread::scope(|s| {
                 let mut helper_handles =
-                    Vec::with_capacity(num_threads.saturating_sub(1).min(MAX_THREADS - 1) as usize);
+                    Vec::with_capacity((num_threads.min(MAX_THREADS) as usize) - 1);
 
                 // worker threads (idx = 1..num_threads)
-                for id in 1..num_threads {
-                    let mut helper_engine = base_engine.child(id);
-                    helper_handles.push(s.spawn(move || helper_engine.search_ids(&limits, |_| {})));
+                for helper_engine in helper_engines.iter_mut() {
+                    helper_engine.inherit_game(&base_engine);
+
+                    helper_handles.push(s.spawn(move || helper_engine.search_ids(&limits, |_| {})))
                 }
 
                 // main engine search (idx = 0)
@@ -283,10 +302,7 @@ impl UCI {
                     }
 
                     let fen = fen_parts.join(" ");
-                    engine.board = Board::load_fen(&fen);
-                    let fen_hash = engine.board.get_hash();
-                    engine.game_history.clear();
-                    engine.game_history.push(fen_hash);
+                    engine.setup_pos(&fen);
 
                     // if we broke out of the loop because we hit "moves",
                     // the remaining items in `commands` are the actual moves.
@@ -319,6 +335,9 @@ impl UCI {
             return;
         }
 
+        // NOTE: Do not return inside this `match` if you changed or modified the
+        // engine.shared struct (so that after the match statement, the helpers
+        // can update their local shared state in multithreaded search)
         match commands.next() {
             //// Option: Hash
             Some(cmd) if cmd.eq_ignore_ascii_case("hash") => {
@@ -397,6 +416,7 @@ impl UCI {
 
                 Some(_) | None => {
                     uci_print!("Invalid option type");
+                    return;
                 }
             },
 
@@ -410,12 +430,18 @@ impl UCI {
                 let _ = cmd;
 
                 uci_print!("Invalid option");
+                return;
             }
 
             None => {
                 uci_print!("No options specified");
+                return;
             }
         }
+
+        // Updating the helpers so that any changes in the shared states reflect directly here
+        let engine = self.engine.lock().unwrap();
+        *self.helpers.lock().unwrap() = (1..self.num_threads).map(|id| engine.child(id)).collect();
     }
 
     /// Returns true if there is a valid option name available
@@ -441,6 +467,69 @@ impl UCI {
         }
 
         true
+    }
+
+    fn handle_datagen(&mut self, commands: &mut SplitWhitespace) {
+        match commands.clone().next() {
+            Some("verify") => {
+                commands.next(); // consume the subcommand
+
+                let Some(path) = commands.next() else {
+                    uci_print!("Usage: datagen verify <path/to/file.vf>");
+                    return;
+                };
+                let path = path.to_owned();
+
+                self.search_handle = Some(thread::spawn(move || {
+                    crate::datagen::verify::run_verification(&path);
+                }));
+                return;
+            }
+            Some("help" | "info") => {
+                DatagenConfig::help();
+                return;
+            }
+            _ => {}
+        }
+
+        let cfg = DatagenConfig::parse(commands, self.num_threads);
+
+        self.stop_signal.store(false, Ordering::Relaxed);
+        let stop_signal = Arc::clone(&self.stop_signal);
+
+        {
+            let games = match cfg.games {
+                Some(game) => format!("games={} ", game),
+                None => String::new(),
+            };
+
+            let time = match cfg.time {
+                Some(sec) => format!("time={}s ", sec.as_secs()),
+                None => String::new(),
+            };
+
+            let out_display = if cfg.threads > 1 {
+                format!("{} .. {}", cfg.path_for_thread(0), cfg.path_for_thread(cfg.threads - 1))
+            } else {
+                cfg.out.clone()
+            };
+
+            uci_print!(
+                "Starting datagen: nodes={} {}{}threads={} hash={}MB random_plies={} seed={} out={}",
+                cfg.nodes,
+                games,
+                time,
+                cfg.threads,
+                cfg.hash,
+                cfg.random_plies,
+                cfg.seed,
+                out_display,
+            );
+        }
+
+        self.search_handle = Some(thread::spawn(move || {
+            run_datagen(cfg, stop_signal);
+        }));
     }
 
     fn stop_search(&mut self) {
@@ -495,13 +584,8 @@ fn best_thread_result(infos: &[SearchInfo]) -> usize {
         ((i.score as i64).max(floor) - floor + param!(THREAD_VOTING_OFFSET) as i64) * i.depth as i64
     };
 
-    let vote = |m| -> i64 {
-        infos
-            .iter()
-            .filter(|i| done(i) && i.best_move == m)
-            .map(weight)
-            .sum()
-    };
+    let vote =
+        |m| -> i64 { infos.iter().filter(|i| done(i) && i.best_move == m).map(weight).sum() };
 
     // Choosing the best idx by considering cumulative move vote (O(N) pass per move),
     // depth of the search, has ponder moves in pv, and then individual thread weight
@@ -513,12 +597,7 @@ fn best_thread_result(infos: &[SearchInfo]) -> usize {
             continue;
         }
 
-        let key = (
-            vote(info.best_move),
-            info.depth,
-            info.pv.len() >= 2,
-            weight(info),
-        );
+        let key = (vote(info.best_move), info.depth, info.pv.len() >= 2, weight(info));
 
         if best_key.is_none_or(|k| key > k) {
             best_key = Some(key);

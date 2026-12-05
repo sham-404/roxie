@@ -18,8 +18,7 @@ fn move_gen() {
     init_all();
 
     let mut engine: Engine = Engine::new();
-    engine.board =
-        Board::load_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
+    engine.setup_pos("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
 
     let start = Instant::now();
     let nodes = perft(&mut engine.board, 5);
@@ -28,10 +27,7 @@ fn move_gen() {
     let secs = duration.as_secs_f64();
     let nps = (nodes as f64 / secs) as u64;
 
-    println!(
-        "perft depth 5 (kiwipete): nodes={} time={:.5}s nps={}",
-        nodes, secs, nps
-    );
+    println!("perft depth 5 (kiwipete): nodes={} time={:.5}s nps={}", nodes, secs, nps);
     assert_eq!(nodes, 193_690_690);
 }
 
@@ -39,8 +35,7 @@ fn move_gen() {
 fn search() {
     init_all();
     let mut engine = Engine::new();
-    engine.board =
-        Board::load_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
+    engine.setup_pos("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
 
     let depth = 15;
     let start = Instant::now();
