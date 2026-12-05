@@ -1,6 +1,8 @@
 use crate::{
     board::{Board, mask},
-    r#const::{BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, WHITE_PAWN_ATTACKS},
+    r#const::{
+        BLACK_PAWN_ATTACKS, KING_ATTACKS, KNIGHT_ATTACKS, MAX_PLY, VALUE_ZERO, WHITE_PAWN_ATTACKS,
+    },
     engine::{CORR_GRAIN, Engine, Killers, SharedState},
     items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo},
     magics::{get_bishop_move_bits, get_rook_move_bits},
@@ -478,7 +480,7 @@ impl Engine {
         } = params;
 
         if self.get_abort() {
-            return alpha;
+            return VALUE_ZERO;
         }
 
         info.nodes += 1;
@@ -501,7 +503,7 @@ impl Engine {
 
         // Checking draws
         if self.board.is_draw(self.game_history.as_slice()) {
-            return 0;
+            return VALUE_ZERO;
         }
 
         // Probing the TT
@@ -894,6 +896,10 @@ impl Engine {
 
                 self.unmake_mv(&mv, &undo);
 
+                if self.get_abort() {
+                    return VALUE_ZERO;
+                }
+
                 if pc_score >= pc_beta {
                     info.stats.probcut_cutoffs += 1;
 
@@ -1144,6 +1150,10 @@ impl Engine {
 
             self.unmake_mv(&mv, &undo);
 
+            if self.get_abort() {
+                return VALUE_ZERO;
+            }
+
             if eval > max_eval {
                 max_eval = eval;
                 best_move_this_node = mv;
@@ -1380,6 +1390,10 @@ impl Engine {
             );
 
             self.board.unmake_null_move(old_epsq);
+
+            if self.get_abort() {
+                return None;
+            }
 
             if score >= beta {
                 info.stats.nmp_cutoffs += 1;
@@ -1621,7 +1635,7 @@ impl Engine {
         } = params;
 
         if self.get_abort() {
-            return alpha;
+            return VALUE_ZERO;
         }
 
         info.nodes += 1;
@@ -1645,7 +1659,7 @@ impl Engine {
 
         // Checking draws
         if self.board.is_draw(self.game_history.as_slice()) {
-            return 0;
+            return VALUE_ZERO;
         }
 
         let mut tt_move = Move::NULL;
