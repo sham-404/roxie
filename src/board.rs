@@ -40,16 +40,8 @@ pub fn init_ray_tables() {
                 between[i][j] = get_bishop_move_bits(i, mask(j)) & get_bishop_move_bits(j, mask(i));
 
                 // Trace the exact single diagonal line
-                let r_step = if (j / 8) as i32 > (i / 8) as i32 {
-                    1
-                } else {
-                    -1
-                };
-                let f_step = if (j % 8) as i32 > (i % 8) as i32 {
-                    1
-                } else {
-                    -1
-                };
+                let r_step = if (j / 8) as i32 > (i / 8) as i32 { 1 } else { -1 };
+                let f_step = if (j % 8) as i32 > (i % 8) as i32 { 1 } else { -1 };
 
                 let mut line = 0u64;
                 let mut r = (i / 8) as i32;
@@ -125,12 +117,7 @@ pub fn compute_major_hash(board: &Board) -> u64 {
     let black_rook_idx = Piece::to_idx(Piece::BLACK | Piece::ROOK);
     let white_queen_idx = Piece::to_idx(Piece::WHITE | Piece::QUEEN);
     let black_queen_idx = Piece::to_idx(Piece::BLACK | Piece::QUEEN);
-    for piece in [
-        white_rook_idx,
-        black_rook_idx,
-        white_queen_idx,
-        black_queen_idx,
-    ] {
+    for piece in [white_rook_idx, black_rook_idx, white_queen_idx, black_queen_idx] {
         let mut bb = board.bitboards[piece];
 
         while let Some(sq) = pop_lsb(&mut bb) {
@@ -429,11 +416,7 @@ impl Board {
         // Detecting captures
         let mut captured_sq = to;
         if flag == MoveFlag::EN_PASSANT {
-            captured_sq = if self.side_to_move == Color::White {
-                to - 8
-            } else {
-                to + 8
-            };
+            captured_sq = if self.side_to_move == Color::White { to - 8 } else { to + 8 };
         }
         let captured = self.piece_on(captured_sq);
 
@@ -519,11 +502,8 @@ impl Board {
             self.remove_piece(cur_piece, to);
             // Note: piece is already XORed out of 'from', so we just XOR the promo piece into 'to'
             let promo_type = flag.0 & MoveFlag::PIECE_BIT;
-            let color_bit = if self.side_to_move == Color::White {
-                Piece::WHITE
-            } else {
-                Piece::BLACK
-            };
+            let color_bit =
+                if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
             let promo_pieces = [Piece::KNIGHT, Piece::BISHOP, Piece::ROOK, Piece::QUEEN];
             let promo_piece = color_bit | promo_pieces[promo_type as usize];
 
@@ -558,11 +538,8 @@ impl Board {
         if flag.is_castle() {
             let is_black = (cur_piece & Piece::BLACK) != 0;
             let king_pos = if is_black { BK_START_POS } else { WK_START_POS };
-            let r_pce = if is_black {
-                Piece::BLACK | Piece::ROOK
-            } else {
-                Piece::WHITE | Piece::ROOK
-            };
+            let r_pce =
+                if is_black { Piece::BLACK | Piece::ROOK } else { Piece::WHITE | Piece::ROOK };
             let r_idx = Piece::to_idx(r_pce);
 
             if flag == MoveFlag::KING_CASTLE {
@@ -607,31 +584,11 @@ impl Board {
         self.hash ^= *side_key; // Update zobrist for side
 
         debug_assert_eq!(self.hash, compute_hash(self), "Zobrist mismatch");
-        debug_assert_eq!(
-            self.pawn_hash,
-            compute_pawn_hash(self),
-            "Pawn hash mismatch"
-        );
-        debug_assert_eq!(
-            self.major_hash,
-            compute_major_hash(self),
-            "Major hash mismatch"
-        );
-        debug_assert_eq!(
-            self.non_pawn_hash,
-            compute_non_pawn_hash(self),
-            "Non-pawn hash mismatch"
-        );
-        debug_assert_eq!(
-            self.material_hash,
-            compute_material_hash(self),
-            "Material hash mismatch"
-        );
-        debug_assert_eq!(
-            self.king_hash,
-            compute_king_hash(self),
-            "King hash mismatch"
-        );
+        debug_assert_eq!(self.pawn_hash, compute_pawn_hash(self), "Pawn hash mismatch");
+        debug_assert_eq!(self.major_hash, compute_major_hash(self), "Major hash mismatch");
+        debug_assert_eq!(self.non_pawn_hash, compute_non_pawn_hash(self), "Non-pawn hash mismatch");
+        debug_assert_eq!(self.material_hash, compute_material_hash(self), "Material hash mismatch");
+        debug_assert_eq!(self.king_hash, compute_king_hash(self), "King hash mismatch");
 
         undo
     }
@@ -642,10 +599,7 @@ impl Board {
         let flag = mov.flag();
         let cur_piece = self.piece_on(to);
 
-        debug_assert!(
-            cur_piece != Piece::NONE,
-            "undo_move(): piece is not on mov.to"
-        );
+        debug_assert!(cur_piece != Piece::NONE, "undo_move(): piece is not on mov.to");
 
         // move piece back
         self.move_piece_quiet(to, from);
@@ -654,17 +608,11 @@ impl Board {
         if flag.is_capture() {
             let mut cap_sq = to;
             if flag == MoveFlag::EN_PASSANT {
-                cap_sq = if Piece::get_color(undo.captured) == Piece::BLACK {
-                    to - 8
-                } else {
-                    to + 8
-                };
+                cap_sq =
+                    if Piece::get_color(undo.captured) == Piece::BLACK { to - 8 } else { to + 8 };
             }
 
-            debug_assert!(
-                undo.captured != Piece::NONE,
-                "Capture without captured piece"
-            );
+            debug_assert!(undo.captured != Piece::NONE, "Capture without captured piece");
             self.add_piece(undo.captured, cap_sq);
         }
 
@@ -719,11 +667,7 @@ impl Board {
     fn is_square_atacked(&self, pos: usize, cur_color: &Color) -> bool {
         let all_occ = self.all_occ();
 
-        let color = if cur_color == &Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if cur_color == &Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let enemy_col = Piece::enemy(color);
 
@@ -806,11 +750,7 @@ impl Board {
         // Detecting captures
         let mut captured_sq = to;
         if flag == MoveFlag::EN_PASSANT {
-            captured_sq = if color == Piece::WHITE {
-                to - 8
-            } else {
-                to + 8
-            };
+            captured_sq = if color == Piece::WHITE { to - 8 } else { to + 8 };
         }
         let captured = self.piece_on(captured_sq);
 
@@ -1034,11 +974,7 @@ impl Board {
         self.en_passant = None;
         self.side_to_move = self.side_to_move.opponent();
 
-        debug_assert_eq!(
-            self.hash,
-            compute_hash(self),
-            "make_null_move: Zobrist mismatch"
-        );
+        debug_assert_eq!(self.hash, compute_hash(self), "make_null_move: Zobrist mismatch");
 
         old_epsq
     }
@@ -1055,11 +991,7 @@ impl Board {
             self.hash ^= ep_keys[(ep_sq as usize) % 8];
         }
 
-        debug_assert_eq!(
-            self.hash,
-            compute_hash(self),
-            "unmake_null_move: Zobrist mismatch"
-        );
+        debug_assert_eq!(self.hash, compute_hash(self), "unmake_null_move: Zobrist mismatch");
     }
 }
 
@@ -1245,19 +1177,13 @@ impl Board {
 
     #[inline(always)]
     pub fn bb(&self, piece: PieceInfo) -> u64 {
-        debug_assert!(
-            piece != Piece::NONE,
-            "Attempted to get a bitboard of Piece::NONE"
-        );
+        debug_assert!(piece != Piece::NONE, "Attempted to get a bitboard of Piece::NONE");
         self.bitboards[Piece::to_idx(piece)]
     }
 
     #[inline(always)]
     pub fn mut_bb(&mut self, piece: PieceInfo) -> &mut u64 {
-        debug_assert!(
-            piece != Piece::NONE,
-            "Attempted to get mutable bitboard of Piece::NONE"
-        );
+        debug_assert!(piece != Piece::NONE, "Attempted to get mutable bitboard of Piece::NONE");
 
         &mut self.bitboards[Piece::to_idx(piece)]
     }
@@ -1286,11 +1212,7 @@ impl Board {
     pub fn gen_quiet_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let own_occ = self.occ(&self.side_to_move);
         let enemy_occ = self.occ(&self.side_to_move.opponent());
@@ -1414,11 +1336,7 @@ impl Board {
 
     pub fn gen_cap_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let all_occ = self.all_occ();
         let opp_occ = self.occ(&self.side_to_move.opponent());
@@ -1541,11 +1459,7 @@ impl Board {
     /// Generates Captures and Promotion Moves
     pub fn gen_tactical_moves(&mut self) -> MoveList {
         let mut moves = MoveList::new();
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let all_occ = self.all_occ();
         let opp_occ = self.occ(&self.side_to_move.opponent());
@@ -1699,11 +1613,7 @@ impl Board {
     }
 
     pub fn gen_king_moves(&self, moves: &mut MoveList) {
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let king = color | Piece::KING;
 
@@ -1730,11 +1640,7 @@ impl Board {
     }
 
     pub fn gen_knight_moves(&self, moves: &mut MoveList) {
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let knight = color | Piece::KNIGHT;
 
@@ -1762,20 +1668,8 @@ impl Board {
 
     pub fn gen_pawn_moves(&self, moves: &mut MoveList) {
         let (pawn, start_pos, end_pos, attacks, dir) = match self.side_to_move {
-            Color::White => (
-                Piece::WHITE | Piece::PAWN,
-                RANK2,
-                RANK8,
-                WHITE_PAWN_ATTACKS,
-                8i8,
-            ),
-            Color::Black => (
-                Piece::BLACK | Piece::PAWN,
-                RANK7,
-                RANK1,
-                BLACK_PAWN_ATTACKS,
-                -8i8,
-            ),
+            Color::White => (Piece::WHITE | Piece::PAWN, RANK2, RANK8, WHITE_PAWN_ATTACKS, 8i8),
+            Color::Black => (Piece::BLACK | Piece::PAWN, RANK7, RANK1, BLACK_PAWN_ATTACKS, -8i8),
         };
 
         let pawn_bb = self.bb(pawn);
@@ -1871,11 +1765,7 @@ impl Board {
         let enemy_occ = self.occ(&self.side_to_move.opponent());
         let all_occ = self.all_occ();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let bishop = color | Piece::BISHOP;
         let mut bb = self.bb(bishop);
@@ -1901,11 +1791,7 @@ impl Board {
         let enemy_occ = self.occ(&self.side_to_move.opponent());
         let all_occ = self.all_occ();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let rook = color | Piece::ROOK;
         let mut bb = self.bb(rook);
@@ -1931,11 +1817,7 @@ impl Board {
         let enemy_occ = self.occ(&self.side_to_move.opponent());
         let all_occ = self.all_occ();
 
-        let color = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let queen = color | Piece::QUEEN;
         let mut bb = self.bb(queen);
@@ -2006,11 +1888,7 @@ impl Board {
 
     fn _gen_attack_map(&self, side_to_map: Color) -> u64 {
         let mut move_bits = 0u64;
-        let color = if side_to_map == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color = if side_to_map == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let all_occ = self.all_occ();
 
@@ -2097,11 +1975,7 @@ impl Board {
         // Detecting captures
         let mut captured_sq = to;
         if flag == MoveFlag::EN_PASSANT {
-            captured_sq = if color == Piece::WHITE {
-                to - 8
-            } else {
-                to + 8
-            };
+            captured_sq = if color == Piece::WHITE { to - 8 } else { to + 8 };
         }
         let captured = self.piece_on(captured_sq);
 
@@ -2182,11 +2056,7 @@ impl Board {
         let to = mv.to();
         let flag = mv.flag();
 
-        let piece_col = if self.side_to_move == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let piece_col = if self.side_to_move == Color::White { Piece::WHITE } else { Piece::BLACK };
         let king_sq = self.bb(piece_col | Piece::KING).trailing_zeros() as usize;
 
         // if king moved or it is en_passant, we fallback to relatively fast, bitboards
@@ -2235,11 +2105,7 @@ impl Board {
     /// position as (`u64`, `u64`)
     pub fn checkers_and_pinned(&self) -> (u64, u64) {
         let us = self.side_to_move;
-        let piece_col = if us == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let piece_col = if us == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let enemy = Piece::enemy(piece_col);
 
@@ -2458,11 +2324,7 @@ impl Board {
         }
 
         fen.push(' ');
-        fen.push(if self.side_to_move == Color::White {
-            'w'
-        } else {
-            'b'
-        });
+        fen.push(if self.side_to_move == Color::White { 'w' } else { 'b' });
 
         fen.push(' ');
         if self.castling.has_rights() {

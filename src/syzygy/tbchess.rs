@@ -15,20 +15,10 @@ pub const PRIME_BLACK_PAWN: u64 = 11695583624105689831;
 // Material keys only cover the non-king piece types, indexed
 // PAWN, KNIGHT, BISHOP, ROOK, QUEEN. Kings are excluded, which is why a KvK
 // position has a material key of 0.
-const PRIME_WHITE: [u64; 5] = [
-    PRIME_WHITE_PAWN,
-    PRIME_WHITE_KNIGHT,
-    PRIME_WHITE_BISHOP,
-    PRIME_WHITE_ROOK,
-    PRIME_WHITE_QUEEN,
-];
-const PRIME_BLACK: [u64; 5] = [
-    PRIME_BLACK_PAWN,
-    PRIME_BLACK_KNIGHT,
-    PRIME_BLACK_BISHOP,
-    PRIME_BLACK_ROOK,
-    PRIME_BLACK_QUEEN,
-];
+const PRIME_WHITE: [u64; 5] =
+    [PRIME_WHITE_PAWN, PRIME_WHITE_KNIGHT, PRIME_WHITE_BISHOP, PRIME_WHITE_ROOK, PRIME_WHITE_QUEEN];
+const PRIME_BLACK: [u64; 5] =
+    [PRIME_BLACK_PAWN, PRIME_BLACK_KNIGHT, PRIME_BLACK_BISHOP, PRIME_BLACK_ROOK, PRIME_BLACK_QUEEN];
 
 fn key_from_counts(white: &[u64; 5], black: &[u64; 5]) -> u64 {
     let mut key = 0u64;

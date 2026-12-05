@@ -36,11 +36,7 @@ impl Piece {
 
     #[inline(always)]
     pub fn get_color_idx(p: PieceInfo) -> usize {
-        if p & Self::COLOR_MASK == Piece::WHITE {
-            WHITE
-        } else {
-            BLACK
-        }
+        if p & Self::COLOR_MASK == Piece::WHITE { WHITE } else { BLACK }
     }
 
     /// idx 0-5 -> White Pawn to King
@@ -66,10 +62,7 @@ impl Piece {
 
     #[inline(always)]
     pub fn enemy(color: PieceInfo) -> PieceInfo {
-        debug_assert!(
-            color == color & Self::COLOR_MASK,
-            "ts is not even a color dawg"
-        );
+        debug_assert!(color == color & Self::COLOR_MASK, "ts is not even a color dawg");
         color ^ 0b11000
     }
 
@@ -93,11 +86,7 @@ impl Piece {
     }
 
     pub fn from_char(c: char) -> Option<PieceInfo> {
-        let color = if c.is_uppercase() {
-            Self::WHITE
-        } else {
-            Self::BLACK
-        };
+        let color = if c.is_uppercase() { Self::WHITE } else { Self::BLACK };
         let t = match c.to_ascii_uppercase() {
             'P' => Self::PAWN,
             'N' => Self::KNIGHT,
@@ -257,11 +246,7 @@ impl Move {
         let mut move_list = board.gen_moves();
         board.filter_illegal(&mut move_list);
 
-        move_list
-            .as_slice()
-            .iter()
-            .copied()
-            .find(|&mv| mv.to_coord() == mv_str)
+        move_list.as_slice().iter().copied().find(|&mv| mv.to_coord() == mv_str)
     }
 }
 
@@ -318,11 +303,7 @@ pub struct MoveList {
 impl MoveList {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            moves: [Move::NULL; MAX_MOVES],
-            score: [0i32; MAX_MOVES],
-            len: 0,
-        }
+        Self { moves: [Move::NULL; MAX_MOVES], score: [0i32; MAX_MOVES], len: 0 }
     }
 
     #[inline(always)]
@@ -392,10 +373,7 @@ pub struct GameHistory {
 
 impl GameHistory {
     pub fn new() -> Self {
-        Self {
-            stack: [0; 1024],
-            len: 0,
-        }
+        Self { stack: [0; 1024], len: 0 }
     }
 
     #[inline(always)]

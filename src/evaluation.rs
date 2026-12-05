@@ -87,14 +87,8 @@ const MG_KING_TABLE: [i32; 64] = [
     -15,  36,  12, -54,   8, -28,  24,  14,
 ];
 
-const MG_PESTO_TABLE: [[i32; 64]; 6] = [
-    MG_PAWN_TABLE,
-    MG_KNIGHT_TABLE,
-    MG_BISHOP_TABLE,
-    MG_ROOK_TABLE,
-    MG_QUEEN_TABLE,
-    MG_KING_TABLE,
-];
+const MG_PESTO_TABLE: [[i32; 64]; 6] =
+    [MG_PAWN_TABLE, MG_KNIGHT_TABLE, MG_BISHOP_TABLE, MG_ROOK_TABLE, MG_QUEEN_TABLE, MG_KING_TABLE];
 
 pub const GAME_PHASE_VAL: [i32; 12] = [0, 1, 1, 2, 4, 0, 0, 1, 1, 2, 4, 0];
 
@@ -138,9 +132,7 @@ fn scaled_score_for_50_mv_rule(board: &Board, score: i32) -> i32 {
 
 impl Engine {
     pub fn evaluate(&mut self, ply: usize) -> i16 {
-        let nn = NETWORK
-            .get()
-            .expect("Network is not initialized for some bizzare reasons");
+        let nn = NETWORK.get().expect("Network is not initialized for some bizzare reasons");
         let mut acc_for_eval = [0; HL1 * 2];
         let acc = self.accumulators.get(ply);
         match self.board.side_to_move() {

@@ -42,13 +42,7 @@ fn verify_syzygy_wdl_dtz_from_csv() {
         }
 
         let parts: Vec<&str> = line.split(',').collect();
-        assert_eq!(
-            parts.len(),
-            4,
-            "Malformed line {}: {}",
-            line_number + 1,
-            line
-        );
+        assert_eq!(parts.len(), 4, "Malformed line {}: {}", line_number + 1, line);
 
         let fen = parts[0];
         let expected_wdl: i32 = parts[1].parse().expect("Failed to parse WDL");
@@ -121,9 +115,7 @@ fn verify_syzygy_root_dtz_best_move() {
         let valid_moves: Vec<&str> = expected_moves_str.split('|').collect();
 
         let mut board = Board::load_fen(fen);
-        let mut rm = TbRootMoves {
-            moves: Vec::with_capacity(256),
-        };
+        let mut rm = TbRootMoves { moves: Vec::with_capacity(256) };
 
         let success = root_probe_dtz(&mut board, false, true, &mut rm);
         if !success || rm.moves.is_empty() {
@@ -150,10 +142,7 @@ fn verify_syzygy_root_dtz_best_move() {
         } else {
             failed += 1;
             println!("FAILED [Line {}]: {}", line_number + 1, fen);
-            println!(
-                "   MOVE -> Expected one of: {:?}, Got: {}",
-                valid_moves, move_str
-            );
+            println!("   MOVE -> Expected one of: {:?}, Got: {}", valid_moves, move_str);
         }
     }
 

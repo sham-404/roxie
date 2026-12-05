@@ -46,11 +46,7 @@ pub fn perft_divide(board: &mut Board, depth: u32) -> u64 {
 
         let undo = board.make_move(mov);
 
-        let nodes = if depth > 1 {
-            perft(board, depth - 1)
-        } else {
-            1
-        };
+        let nodes = if depth > 1 { perft(board, depth - 1) } else { 1 };
 
         board.unmake_move(mov, &undo);
 

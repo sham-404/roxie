@@ -84,9 +84,7 @@ impl Engine {
 
         //// Root WDL probing
         let piece_count = self.board.all_occ().count_ones();
-        let mut tb_root_moves = TbRootMoves {
-            moves: Vec::with_capacity(256),
-        };
+        let mut tb_root_moves = TbRootMoves { moves: Vec::with_capacity(256) };
         let mut best_root_tb_mv = Move::NULL;
 
         if piece_count <= info.tb_pieces_limit as u32
@@ -97,9 +95,7 @@ impl Engine {
                 info.tb_hits += 1;
 
                 // Sort by rank: +1000 for fast wins, 0 for draws, -1000 for slow losses
-                tb_root_moves
-                    .moves
-                    .sort_by(|a, b| b.tb_rank.cmp(&a.tb_rank));
+                tb_root_moves.moves.sort_by(|a, b| b.tb_rank.cmp(&a.tb_rank));
                 best_root_tb_mv = tb_root_moves.moves[0].mv;
 
                 let best_score = tb_root_moves.moves[0].tb_score;
@@ -120,10 +116,7 @@ impl Engine {
         let tt_move = if best_root_tb_mv != Move::NULL {
             best_root_tb_mv
         } else {
-            self.shared
-                .tt
-                .probe(self.board.get_hash())
-                .map_or(Move::NULL, |info| info.best_move())
+            self.shared.tt.probe(self.board.get_hash()).map_or(Move::NULL, |info| info.best_move())
         };
         let mut picker = MovePicker::new(
             tt_move,
@@ -426,10 +419,8 @@ impl Engine {
                 let orig_soft = limits.soft_time.unwrap().as_millis() as f64;
                 let new_soft_millis = (orig_soft * time_factor) as u64;
 
-                let hard_millis = local_limits
-                    .hard_time
-                    .map(|h| h.as_millis() as u64)
-                    .unwrap_or(u64::MAX);
+                let hard_millis =
+                    local_limits.hard_time.map(|h| h.as_millis() as u64).unwrap_or(u64::MAX);
 
                 // Update only the current working soft limit. Hard time remains untouched.
                 cur_soft_time = Some(Duration::from_millis(new_soft_millis.min(hard_millis)));
@@ -743,18 +734,12 @@ impl Engine {
             base_eval
         };
 
-        self.eval_history
-            .update(static_eval, in_check, ply as usize);
-        let is_improving = self
-            .eval_history
-            .is_improving(static_eval, in_check, ply as usize);
+        self.eval_history.update(static_eval, in_check, ply as usize);
+        let is_improving = self.eval_history.is_improving(static_eval, in_check, ply as usize);
 
         //// Reverse Futility Pruning (Static Null Move Pruning) //
-        let rfp_depth_limit = if is_improving {
-            param!(RFP_DEPTH_IMP)
-        } else {
-            param!(RFP_DEPTH_NON)
-        };
+        let rfp_depth_limit =
+            if is_improving { param!(RFP_DEPTH_IMP) } else { param!(RFP_DEPTH_NON) };
         if is_non_pv
             && !in_check
             && depth <= rfp_depth_limit
@@ -764,12 +749,7 @@ impl Engine {
             info.stats.rfp_attempts += 1;
 
             let margin = depth as i16
-                * (param!(RFP_MARGIN_BASE)
-                    - if is_improving {
-                        param!(RFP_MARGIN_IMP)
-                    } else {
-                        0
-                    });
+                * (param!(RFP_MARGIN_BASE) - if is_improving { param!(RFP_MARGIN_IMP) } else { 0 });
 
             if static_eval - margin >= beta {
                 info.stats.rfp_cutoffs += 1;
@@ -862,11 +842,7 @@ impl Engine {
                 depth - param!(PC_REDUCE_SMALL)
             };
 
-            let tt_move = if tt_move.flag().is_quiet() {
-                Move::NULL
-            } else {
-                tt_move
-            };
+            let tt_move = if tt_move.flag().is_quiet() { Move::NULL } else { tt_move };
 
             let mut pc_picker = MovePicker::new(
                 tt_move,
@@ -922,11 +898,8 @@ impl Engine {
                     info.stats.probcut_cutoffs += 1;
 
                     // Guard against fake mates from shallow searches
-                    let safe_score = if pc_score >= MATE - MAX_PLY as i16 {
-                        pc_beta
-                    } else {
-                        pc_score
-                    };
+                    let safe_score =
+                        if pc_score >= MATE - MAX_PLY as i16 { pc_beta } else { pc_score };
 
                     self.shared.tt.store(TTEntry {
                         key,
@@ -1074,11 +1047,7 @@ impl Engine {
                     info.stats.see_prune_attempts += 1;
                     let margin = depth as i32
                         * (param!(SEE_MARGIN_BASE)
-                            - if is_improving {
-                                param!(SEE_MARGIN_IMP)
-                            } else {
-                                0
-                            });
+                            - if is_improving { param!(SEE_MARGIN_IMP) } else { 0 });
 
                     if self.board.see(&mv) < -margin {
                         info.stats.see_prunes_happened += 1;
@@ -1089,22 +1058,15 @@ impl Engine {
             }
 
             // Futility Pruning //
-            let fp_depth_limit = if is_improving {
-                param!(FUT_MAX_DEPTH_IMP)
-            } else {
-                param!(FUT_MAX_DEPTH_NON)
-            };
+            let fp_depth_limit =
+                if is_improving { param!(FUT_MAX_DEPTH_IMP) } else { param!(FUT_MAX_DEPTH_NON) };
             if is_non_pv && depth < fp_depth_limit && mv_idx > 0 && is_quiet && !in_check {
                 // If static eval + margin can't even beat alpha,
                 // this quiet move is highly unlikely to change the node status.
 
                 let futility_margin = depth as i16
                     * (param!(FUT_MARGIN_BASE)
-                        - if is_improving {
-                            param!(FUT_MARGIN_IMP)
-                        } else {
-                            0
-                        });
+                        - if is_improving { param!(FUT_MARGIN_IMP) } else { 0 });
                 if static_eval + futility_margin <= alpha {
                     // We must verify the move doesn't give a check before skipping it
                     // for safeplay
@@ -1151,11 +1113,8 @@ impl Engine {
             self.update_nnue(&mv, &undo, ply as usize);
 
             // Taking account for extended depth for singular extention
-            let next_depth = if mv == tt_move {
-                (depth as i32 + se_extension).max(0) as u16
-            } else {
-                depth
-            };
+            let next_depth =
+                if mv == tt_move { (depth as i32 + se_extension).max(0) as u16 } else { depth };
 
             let eval = self.pv_search(
                 mv,
@@ -1240,12 +1199,9 @@ impl Engine {
 
                     // continuation history scoring
                     let piece = self.board.piece_on(mv.from());
-                    self.continuation_history
-                        .update(prev_move, prev_piece, mv, piece, bonus);
-                    self.continuation_history_2
-                        .update(prev2_move, prev2_piece, mv, piece, bonus);
-                    self.continuation_history_4
-                        .update(prev4_move, prev4_piece, mv, piece, bonus);
+                    self.continuation_history.update(prev_move, prev_piece, mv, piece, bonus);
+                    self.continuation_history_2.update(prev2_move, prev2_piece, mv, piece, bonus);
+                    self.continuation_history_4.update(prev4_move, prev4_piece, mv, piece, bonus);
 
                     // counter moves storing
                     self.counter_moves.update(prev_move, mv);
@@ -1263,8 +1219,7 @@ impl Engine {
                             self.board.piece_on(cap_mv.to())
                         };
 
-                        self.capture_history
-                            .update(attacker, victim, cap_mv.to(), -bonus);
+                        self.capture_history.update(attacker, victim, cap_mv.to(), -bonus);
                     }
 
                     let attacker = self.board.piece_on(mv.from());
@@ -1274,8 +1229,7 @@ impl Engine {
                         self.board.piece_on(mv.to())
                     };
 
-                    self.capture_history
-                        .update(attacker, victim, mv.to(), bonus);
+                    self.capture_history.update(attacker, victim, mv.to(), bonus);
                 }
 
                 break;
@@ -1379,11 +1333,8 @@ impl Engine {
         } = params;
 
         // Conditions for NMP
-        let nmp_depth_limit = if is_improving {
-            param!(NMP_MIN_DEPTH_IMP)
-        } else {
-            param!(NMP_MIN_DEPTH_NON)
-        };
+        let nmp_depth_limit =
+            if is_improving { param!(NMP_MIN_DEPTH_IMP) } else { param!(NMP_MIN_DEPTH_NON) };
         let in_nmp_endgame = self.board.get_game_phase().min(24) < param!(NMP_ENDGAME_LIMIT);
 
         if is_non_pv
@@ -1433,11 +1384,7 @@ impl Engine {
             if score >= beta {
                 info.stats.nmp_cutoffs += 1;
                 // Not returning mate scores from NMP as it can lead to false mates
-                return Some(if score >= MATE - MAX_PLY as i16 {
-                    beta
-                } else {
-                    score
-                });
+                return Some(if score >= MATE - MAX_PLY as i16 { beta } else { score });
             }
         }
 
@@ -1479,11 +1426,8 @@ impl Engine {
 
         let in_check = self.board.in_check();
         let max_check_ext = param!(CHECK_EXT_MAX);
-        let (extension, next_extensions) = if in_check && extension < max_check_ext {
-            (1, extension + 1)
-        } else {
-            (0, extension)
-        };
+        let (extension, next_extensions) =
+            if in_check && extension < max_check_ext { (1, extension + 1) } else { (0, extension) };
 
         // searching first move with full window
         if mv_idx == 0 {
@@ -1510,11 +1454,8 @@ impl Engine {
         }
 
         // checking whether lmr is applicable
-        let lmr_depth_limit = if is_improving {
-            param!(LMR_MIN_DEPTH_IMP)
-        } else {
-            param!(LMR_MIN_DEPTH_NON)
-        };
+        let lmr_depth_limit =
+            if is_improving { param!(LMR_MIN_DEPTH_IMP) } else { param!(LMR_MIN_DEPTH_NON) };
         let can_reduce = quiet_searched >= param!(LMR_MIN_QUIET)
             && depth > lmr_depth_limit
             && !in_check
@@ -1544,15 +1485,12 @@ impl Engine {
             // Continuous history adjustment
             let adjustment_fac = param!(LMR_HIST_FACTOR);
             let stm = self.board.side_to_move().opponent().val();
-            let cont_hist = self
-                .continuation_history
-                .get(prev_move, prev_piece, mv, moved_piece) as i32;
+            let cont_hist =
+                self.continuation_history.get(prev_move, prev_piece, mv, moved_piece) as i32;
             let cont_hist_2 =
-                self.continuation_history_2
-                    .get(prev2_move, prev2_piece, mv, moved_piece) as i32;
+                self.continuation_history_2.get(prev2_move, prev2_piece, mv, moved_piece) as i32;
             let cont_hist_4 =
-                self.continuation_history_4
-                    .get(prev4_move, prev4_piece, mv, moved_piece) as i32;
+                self.continuation_history_4.get(prev4_move, prev4_piece, mv, moved_piece) as i32;
             let hist_score = self.history.get(stm, mv.from(), mv.to())
                 + ((cont_hist + cont_hist_2 + cont_hist_4) >> param!(LMR_CONT_HIST_SHIFT));
 
@@ -1906,11 +1844,7 @@ impl Engine {
             return score;
         }
 
-        let flag = if best_score <= orig_alpha {
-            TTFlag::UpperBound
-        } else {
-            TTFlag::Exact
-        };
+        let flag = if best_score <= orig_alpha { TTFlag::UpperBound } else { TTFlag::Exact };
 
         if !self.get_abort() {
             self.q_tt_store(flag, best_score, best_move_this_node, ply);
@@ -2114,20 +2048,12 @@ impl SearchStats {
 
     #[inline]
     fn pct(num: usize, denom: usize) -> f64 {
-        if denom == 0 {
-            0.0
-        } else {
-            num as f64 * 100.0 / denom as f64
-        }
+        if denom == 0 { 0.0 } else { num as f64 * 100.0 / denom as f64 }
     }
 
     #[inline]
     fn ratio(num: usize, denom: usize) -> f64 {
-        if denom == 0 {
-            0.0
-        } else {
-            num as f64 / denom as f64
-        }
+        if denom == 0 { 0.0 } else { num as f64 / denom as f64 }
     }
 
     pub fn print_stats(&self) {
@@ -2151,20 +2077,11 @@ impl SearchStats {
         println!("QSearch nodes:          {}", q_nodes);
         println!("Total nodes:            {}", total_nodes);
 
-        println!(
-            "QSearch / main:         {:.2}%",
-            Self::pct(q_nodes, main_nodes)
-        );
+        println!("QSearch / main:         {:.2}%", Self::pct(q_nodes, main_nodes));
 
-        println!(
-            "QSearch / total:        {:.2}%",
-            Self::pct(q_nodes, total_nodes)
-        );
+        println!("QSearch / total:        {:.2}%", Self::pct(q_nodes, total_nodes));
 
-        println!(
-            "Main / total:           {:.2}%",
-            Self::pct(main_nodes, total_nodes)
-        );
+        println!("Main / total:           {:.2}%", Self::pct(main_nodes, total_nodes));
 
         // ------------------------------------------------------------
         // BETA CUToffs
@@ -2177,10 +2094,7 @@ impl SearchStats {
 
         println!("QSearch beta cutoffs:   {}", self.q_beta_cutoffs);
 
-        println!(
-            "All searched cutoffs:   {}",
-            self.beta_cutoffs + self.q_beta_cutoffs
-        );
+        println!("All searched cutoffs:   {}", self.beta_cutoffs + self.q_beta_cutoffs);
 
         // TT cutoffs are deliberately kept separate.
         let tt_cutoffs = self.tt_exact_cutoffs + self.tt_bound_cutoffs;
@@ -2191,10 +2105,7 @@ impl SearchStats {
 
         println!("TT total cutoffs:       {}", tt_cutoffs);
 
-        println!(
-            "TT cutoffs / probes:    {:.3}%",
-            Self::pct(tt_cutoffs, self.tt_probes)
-        );
+        println!("TT cutoffs / probes:    {:.3}%", Self::pct(tt_cutoffs, self.tt_probes));
 
         // ------------------------------------------------------------
         // MOVE ORDERING
@@ -2276,18 +2187,12 @@ impl SearchStats {
 
         println!(
             "Q cutoffs in first 2:      {:.3}%",
-            Self::pct(
-                self.q_cutoffs_by_idx.iter().take(2).sum(),
-                self.q_beta_cutoffs
-            )
+            Self::pct(self.q_cutoffs_by_idx.iter().take(2).sum(), self.q_beta_cutoffs)
         );
 
         println!(
             "Q cutoffs in first 4:      {:.3}%",
-            Self::pct(
-                self.q_cutoffs_by_idx.iter().take(4).sum(),
-                self.q_beta_cutoffs
-            )
+            Self::pct(self.q_cutoffs_by_idx.iter().take(4).sum(), self.q_beta_cutoffs)
         );
 
         // ------------------------------------------------------------
@@ -2301,10 +2206,7 @@ impl SearchStats {
 
         println!("Cutoffs:                  {}", self.nmp_cutoffs);
 
-        println!(
-            "Cutoff efficiency:        {:.3}%",
-            Self::pct(self.nmp_cutoffs, self.nmp_attemps)
-        );
+        println!("Cutoff efficiency:        {:.3}%", Self::pct(self.nmp_cutoffs, self.nmp_attemps));
 
         // ------------------------------------------------------------
         // LMR
@@ -2324,10 +2226,7 @@ impl SearchStats {
 
         println!(
             "Accepted reductions:      {:.3}%",
-            Self::pct(
-                self.lmr_attempts.saturating_sub(self.lmr_research),
-                self.lmr_attempts
-            )
+            Self::pct(self.lmr_attempts.saturating_sub(self.lmr_research), self.lmr_attempts)
         );
 
         // ------------------------------------------------------------
@@ -2341,17 +2240,11 @@ impl SearchStats {
 
         println!("Pruned:                   {}", self.lmp_prunes);
 
-        println!(
-            "Prune efficiency:         {:.3}%",
-            Self::pct(self.lmp_prunes, self.lmp_attempts)
-        );
+        println!("Prune efficiency:         {:.3}%", Self::pct(self.lmp_prunes, self.lmp_attempts));
 
         println!(
             "Searched instead:         {:.3}%",
-            Self::pct(
-                self.lmp_attempts.saturating_sub(self.lmp_prunes),
-                self.lmp_attempts
-            )
+            Self::pct(self.lmp_attempts.saturating_sub(self.lmp_prunes), self.lmp_attempts)
         );
 
         // ------------------------------------------------------------
@@ -2469,10 +2362,7 @@ impl SearchStats {
 
         println!("Hits:                     {}", self.tt_hits);
 
-        println!(
-            "Hit rate:                 {:.3}%",
-            Self::pct(self.tt_hits, self.tt_probes)
-        );
+        println!("Hit rate:                 {:.3}%", Self::pct(self.tt_hits, self.tt_probes));
 
         println!("Exact cutoffs:            {}", self.tt_exact_cutoffs);
 
@@ -2517,10 +2407,7 @@ impl SearchStats {
         }
 
         if ebf_count > 0 {
-            println!(
-                "Average EBF:              {:.3}",
-                ebf_sum / ebf_count as f64
-            );
+            println!("Average EBF:              {:.3}", ebf_sum / ebf_count as f64);
         } else {
             println!("EBF unavailable: node/depth data not recorded");
         }
@@ -2649,11 +2536,7 @@ impl SearchInfo {
     }
 
     pub fn print(&self) {
-        let mut pv_str = if self.pv.is_empty() {
-            String::new()
-        } else {
-            String::from("pv ")
-        };
+        let mut pv_str = if self.pv.is_empty() { String::new() } else { String::from("pv ") };
 
         for mv in &self.pv {
             pv_str.push_str(&format!("{} ", mv.to_coord()));
@@ -2777,9 +2660,7 @@ impl SearchLimits {
 
         if safe_time_left > 0 {
             //// using game_phase to dynamically estimate the moves_to_go
-            let moves_to_go = ctrl
-                .movestogo
-                .unwrap_or((game_phase * 2).clamp(15, 45) as u64);
+            let moves_to_go = ctrl.movestogo.unwrap_or((game_phase * 2).clamp(15, 45) as u64);
 
             // Base allocation: spread remaining safe time over expected remaining moves
             let base_time = safe_time_left / moves_to_go;
@@ -2946,22 +2827,13 @@ impl Board {
     }
 
     fn get_least_valuable_piece(&self, attackers: u64, occ: u64, side: Color) -> (u64, PieceInfo) {
-        let color_mask = if side == Color::White {
-            Piece::WHITE
-        } else {
-            Piece::BLACK
-        };
+        let color_mask = if side == Color::White { Piece::WHITE } else { Piece::BLACK };
 
         let my_attackers = attackers & occ & self.occ(&side);
 
-        for p_type in [
-            Piece::PAWN,
-            Piece::KNIGHT,
-            Piece::BISHOP,
-            Piece::ROOK,
-            Piece::QUEEN,
-            Piece::KING,
-        ] {
+        for p_type in
+            [Piece::PAWN, Piece::KNIGHT, Piece::BISHOP, Piece::ROOK, Piece::QUEEN, Piece::KING]
+        {
             let subset = my_attackers & self.bb(p_type | color_mask);
 
             if subset != 0 {

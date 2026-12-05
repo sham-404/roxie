@@ -98,17 +98,7 @@ impl DatagenConfig {
             (None, None) => format!("roxie_{seed}.vf"),
         });
 
-        Self {
-            nodes,
-            games,
-            time,
-            threads,
-            hash,
-            random_plies,
-            max_plies,
-            seed,
-            out,
-        }
+        Self { nodes, games, time, threads, hash, random_plies, max_plies, seed, out }
     }
 
     pub fn help() {
@@ -281,11 +271,7 @@ pub fn run_datagen(cfg: DatagenConfig, stop_signal: Arc<AtomicBool>) {
     let w_wins = wdl_counts[2].load(Ordering::Relaxed);
 
     let out_display = if cfg.threads > 1 {
-        format!(
-            "{} .. {}",
-            cfg.path_for_thread(0),
-            cfg.path_for_thread(cfg.threads - 1)
-        )
+        format!("{} .. {}", cfg.path_for_thread(0), cfg.path_for_thread(cfg.threads - 1))
     } else {
         cfg.out.clone()
     };
@@ -393,11 +379,7 @@ pub fn play_game(
             return None;
         }
 
-        let white_score = if stm == Color::White {
-            res.score
-        } else {
-            res.score.saturating_neg()
-        };
+        let white_score = if stm == Color::White { res.score } else { res.score.saturating_neg() };
         moves.push((pack_move(res.best_move), white_score));
 
         if let Some(mate_in) = res.get_mate_depth() {

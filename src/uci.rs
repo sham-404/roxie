@@ -126,10 +126,8 @@ impl UCI {
                     }
 
                     "eval" => {
-                        let eval = NETWORK
-                            .get()
-                            .unwrap()
-                            .evaluate(&self.engine.lock().unwrap().board);
+                        let eval =
+                            NETWORK.get().unwrap().evaluate(&self.engine.lock().unwrap().board);
                         uci_print!("Raw Evaluation Score: {} cp", eval);
                     }
 
@@ -195,10 +193,7 @@ impl UCI {
         let go_ctrl = GoControl::parse(&mut args);
         let (stm, game_phase) = {
             let engine_guard = self.engine.lock().unwrap();
-            (
-                engine_guard.board.side_to_move(),
-                engine_guard.board.get_game_phase(),
-            )
+            (engine_guard.board.side_to_move(), engine_guard.board.get_game_phase())
         };
 
         let limits = SearchLimits::from_go(&go_ctrl, stm, game_phase);
@@ -494,11 +489,7 @@ impl UCI {
             };
 
             let out_display = if cfg.threads > 1 {
-                format!(
-                    "{} .. {}",
-                    cfg.path_for_thread(0),
-                    cfg.path_for_thread(cfg.threads - 1)
-                )
+                format!("{} .. {}", cfg.path_for_thread(0), cfg.path_for_thread(cfg.threads - 1))
             } else {
                 cfg.out.clone()
             };

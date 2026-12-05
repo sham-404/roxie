@@ -27,10 +27,7 @@ fn move_gen() {
     let secs = duration.as_secs_f64();
     let nps = (nodes as f64 / secs) as u64;
 
-    println!(
-        "perft depth 5 (kiwipete): nodes={} time={:.5}s nps={}",
-        nodes, secs, nps
-    );
+    println!("perft depth 5 (kiwipete): nodes={} time={:.5}s nps={}", nodes, secs, nps);
     assert_eq!(nodes, 193_690_690);
 }
 

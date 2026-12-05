@@ -74,11 +74,7 @@ impl PackedBoard {
                 _ => unreachable!("You have a bomb or something?"),
             };
 
-            let color = if Piece::get_color(piece) == Piece::WHITE {
-                0
-            } else {
-                1
-            };
+            let color = if Piece::get_color(piece) == Piece::WHITE { 0 } else { 1 };
 
             let packed_piece = piece_type | (color << 3);
 
@@ -92,11 +88,7 @@ impl PackedBoard {
             pcs_count += 1;
         }
 
-        let stm = if board.side_to_move() == Color::White {
-            0
-        } else {
-            1
-        };
+        let stm = if board.side_to_move() == Color::White { 0 } else { 1 };
 
         let stm_ep = board.get_en_passant().unwrap_or(64) | (stm << 7);
         let halfmove = board.halfmove_clock() as u8;
@@ -131,11 +123,7 @@ impl PackedBoard {
         let mut iter = occ;
         while let Some(sq) = pop_lsb(&mut iter) {
             let byte = self.pcs[pcs_count / 2];
-            let nibble = if pcs_count % 2 == 0 {
-                byte & 0x0F
-            } else {
-                byte >> 4
-            };
+            let nibble = if pcs_count % 2 == 0 { byte & 0x0F } else { byte >> 4 };
 
             let piece_type = nibble & 0x07;
             let is_black = (nibble >> 3) != 0;
@@ -414,26 +402,16 @@ mod tests {
 
         for &(mv, white_score) in test_line {
             let stm = orig_board.side_to_move();
-            let stm_score = if stm == Color::White {
-                white_score
-            } else {
-                -white_score
-            };
-            let normalized = if stm == Color::White {
-                stm_score
-            } else {
-                stm_score.saturating_neg()
-            };
+            let stm_score = if stm == Color::White { white_score } else { -white_score };
+            let normalized =
+                if stm == Color::White { stm_score } else { stm_score.saturating_neg() };
 
             packed_moves.push((pack_move(mv), normalized));
             orig_board.make_move(&mv);
             expected_hashes.push(orig_board.get_hash());
         }
 
-        let game = ViriGame {
-            header,
-            moves: packed_moves,
-        };
+        let game = ViriGame { header, moves: packed_moves };
         let bytes = game.to_bytes();
 
         // Deserialize and replay from scratch

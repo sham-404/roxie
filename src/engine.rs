@@ -160,9 +160,7 @@ pub struct HistoryTable {
 
 impl HistoryTable {
     pub fn new() -> Self {
-        Self {
-            table: [[[0; 64]; 64]; 2],
-        }
+        Self { table: [[[0; 64]; 64]; 2] }
     }
 
     #[inline(always)]
@@ -191,9 +189,7 @@ pub struct Killers {
 impl Killers {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            table: [[Move::NULL; 2]; MAX_PLY],
-        }
+        Self { table: [[Move::NULL; 2]; MAX_PLY] }
     }
 
     #[inline(always)]
@@ -218,9 +214,7 @@ pub struct CountermoveTable {
 
 impl CountermoveTable {
     pub fn new() -> Self {
-        Self {
-            table: [[Move::NULL; 64]; 64],
-        }
+        Self { table: [[Move::NULL; 64]; 64] }
     }
 
     #[inline(always)]
@@ -251,9 +245,7 @@ pub struct ContinuationHistory {
 impl ContinuationHistory {
     pub fn new() -> Self {
         let table = vec![[0i16; 768]; 768];
-        Self {
-            table: table.into_boxed_slice().try_into().unwrap(),
-        }
+        Self { table: table.into_boxed_slice().try_into().unwrap() }
     }
 
     #[inline(always)]
@@ -310,10 +302,7 @@ pub struct EvalHistory {
 
 impl EvalHistory {
     pub fn new() -> Self {
-        Self {
-            evals: [0; MAX_PLY],
-            checks: [false; MAX_PLY],
-        }
+        Self { evals: [0; MAX_PLY], checks: [false; MAX_PLY] }
     }
 
     #[inline(always)]
@@ -357,9 +346,7 @@ pub struct CaptureHistory {
 
 impl CaptureHistory {
     pub fn new() -> Self {
-        Self {
-            table: [[[0; 64]; 6]; 12],
-        }
+        Self { table: [[[0; 64]; 6]; 12] }
     }
 
     #[inline(always)]
@@ -409,26 +396,11 @@ pub struct CorrectionHistory {
 impl CorrectionHistory {
     pub fn new() -> Self {
         Self {
-            pawn_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            major_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            non_pawn_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            material_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-            king_table: vec![[0; CORR_HIST_SIZE]; 2]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
+            pawn_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            major_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            non_pawn_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            material_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
+            king_table: vec![[0; CORR_HIST_SIZE]; 2].into_boxed_slice().try_into().unwrap(),
         }
     }
 
@@ -512,12 +484,7 @@ pub struct Accumulators {
 impl Accumulators {
     #[inline(always)]
     pub fn new() -> Self {
-        Self {
-            table: vec![[[0; HL1]; 2]; MAX_PLY]
-                .into_boxed_slice()
-                .try_into()
-                .unwrap(),
-        }
+        Self { table: vec![[[0; HL1]; 2]; MAX_PLY].into_boxed_slice().try_into().unwrap() }
     }
 
     #[inline(always)]

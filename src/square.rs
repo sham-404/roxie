@@ -44,11 +44,7 @@ impl Square {
         let file = bytes[0].wrapping_sub(b'a') as usize;
         let rank = bytes[1].wrapping_sub(b'1') as usize;
 
-        if file < 8 && rank < 8 {
-            Some(Square::from_rf(rank, file))
-        } else {
-            None
-        }
+        if file < 8 && rank < 8 { Some(Square::from_rf(rank, file)) } else { None }
     }
 
     pub fn offset(self, dr: i32, df: i32) -> Option<Square> {

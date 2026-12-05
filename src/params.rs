@@ -260,10 +260,8 @@ macro_rules! spin_option {
             min: (($min as f64) * 100.0).round() as i64,
             max: (($max as f64) * 100.0).round() as i64,
             set: |value: i64| {
-                $name.store(
-                    ((value as f32) / 100.0).to_bits(),
-                    std::sync::atomic::Ordering::Relaxed,
-                )
+                $name
+                    .store(((value as f32) / 100.0).to_bits(), std::sync::atomic::Ordering::Relaxed)
             },
         }
     };
@@ -274,10 +272,8 @@ macro_rules! spin_option {
             min: (($min as f64) * 100.0).round() as i64,
             max: (($max as f64) * 100.0).round() as i64,
             set: |value: i64| {
-                $name.store(
-                    ((value as f64) / 100.0).to_bits(),
-                    std::sync::atomic::Ordering::Relaxed,
-                )
+                $name
+                    .store(((value as f64) / 100.0).to_bits(), std::sync::atomic::Ordering::Relaxed)
             },
         }
     };

@@ -39,83 +39,43 @@ const MAX_PRINTED_ERRORS: usize = 100;
 /// Everything that can be wrong with a 32-byte `PackedBoard` header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeaderError {
-    TooManyPieces {
-        pieces: usize,
-    },
-    InvalidPieceCode {
-        piece_index: usize,
-        square: usize,
-        nibble: u8,
-    },
-    CastlingRookOutsideCorner {
-        piece_index: usize,
-        square: usize,
-    },
-    CastlingRookWrongColor {
-        piece_index: usize,
-        square: usize,
-        piece: u8,
-    },
-    MissingKing {
-        color: Color,
-    },
-    MultipleKings {
-        color: Color,
-        count: u32,
-    },
-    CastlingKingNotHome {
-        color: Color,
-        square: Option<usize>,
-    },
-    InvalidEnPassantCode {
-        code: u8,
-    },
-    EnPassantWrongRank {
-        square: usize,
-        side_to_move: Color,
-    },
-    EnPassantSquareOccupied {
-        square: usize,
-    },
-    EnPassantPawnMissing {
-        square: usize,
-        expected_pawn: char,
-    },
-    InvalidWdl {
-        wdl: u8,
-    },
-    InvalidFullmove {
-        fullmove: u16,
-    },
+    TooManyPieces { pieces: usize },
+    InvalidPieceCode { piece_index: usize, square: usize, nibble: u8 },
+    CastlingRookOutsideCorner { piece_index: usize, square: usize },
+    CastlingRookWrongColor { piece_index: usize, square: usize, piece: u8 },
+    MissingKing { color: Color },
+    MultipleKings { color: Color, count: u32 },
+    CastlingKingNotHome { color: Color, square: Option<usize> },
+    InvalidEnPassantCode { code: u8 },
+    EnPassantWrongRank { square: usize, side_to_move: Color },
+    EnPassantSquareOccupied { square: usize },
+    EnPassantPawnMissing { square: usize, expected_pawn: char },
+    InvalidWdl { wdl: u8 },
+    InvalidFullmove { fullmove: u16 },
 }
 
 impl fmt::Display for HeaderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooManyPieces { pieces } => write!(
-                f,
-                "occupancy has {pieces} pieces, but the packed piece array can only hold 32"
-            ),
-            Self::InvalidPieceCode {
-                piece_index,
-                square,
-                nibble,
-            } => write!(
-                f,
-                "piece #{piece_index} on square {square} has reserved nibble 0x{nibble:x}"
-            ),
-            Self::CastlingRookOutsideCorner {
-                piece_index,
-                square,
-            } => write!(
-                f,
-                "castling rook #{piece_index} is on square {square}, which is not a1/h1/a8/h8"
-            ),
-            Self::CastlingRookWrongColor {
-                piece_index,
-                square,
-                piece,
-            } => write!(
+            Self::TooManyPieces { pieces } => {
+                write!(
+                    f,
+                    "occupancy has {pieces} pieces, but the packed piece array can only hold 32"
+                )
+            }
+            Self::InvalidPieceCode { piece_index, square, nibble } => {
+                write!(
+                    f,
+                    "piece #{piece_index} on square {square} has reserved nibble 0x{nibble:x}"
+                )
+            }
+            Self::CastlingRookOutsideCorner { piece_index, square } => {
+                write!(
+                    f,
+                    "castling rook #{piece_index} is on square {square}, which is not a1/h1/a8/h8"
+                )
+            }
+            Self::CastlingRookWrongColor { piece_index, square, piece } => write!(
                 f,
                 "castling rook #{piece_index} on square {square} has the wrong colour (piece '{}')",
                 Piece::to_char(*piece)
@@ -125,37 +85,35 @@ impl fmt::Display for HeaderError {
                 write!(f, "{color:?} has {count} kings")
             }
             Self::CastlingKingNotHome { color, square } => match square {
-                Some(square) => write!(
-                    f,
-                    "{color:?} has castling rights but its king is on square {square}, not its home square"
-                ),
+                Some(square) => {
+                    write!(
+                        f,
+                        "{color:?} has castling rights but its king is on square {square}, not its home square"
+                    )
+                }
                 None => write!(f, "{color:?} has castling rights but no king was found"),
             },
-            Self::InvalidEnPassantCode { code } => write!(
-                f,
-                "en-passant field is {code}, expected 0..=63 or 64 for no en-passant"
-            ),
-            Self::EnPassantWrongRank {
-                square,
-                side_to_move,
-            } => write!(
-                f,
-                "en-passant square {square} is on the wrong rank for {side_to_move:?} to move"
-            ),
+            Self::InvalidEnPassantCode { code } => {
+                write!(f, "en-passant field is {code}, expected 0..=63 or 64 for no en-passant")
+            }
+            Self::EnPassantWrongRank { square, side_to_move } => {
+                write!(
+                    f,
+                    "en-passant square {square} is on the wrong rank for {side_to_move:?} to move"
+                )
+            }
             Self::EnPassantSquareOccupied { square } => {
                 write!(f, "en-passant target square {square} is occupied")
             }
-            Self::EnPassantPawnMissing {
-                square,
-                expected_pawn,
-            } => write!(
-                f,
-                "en-passant double-pushed pawn '{expected_pawn}' is missing from square {square}"
-            ),
-            Self::InvalidWdl { wdl } => write!(
-                f,
-                "wdl field is {wdl}, expected 0 (black win), 1 (draw) or 2 (white win)"
-            ),
+            Self::EnPassantPawnMissing { square, expected_pawn } => {
+                write!(
+                    f,
+                    "en-passant double-pushed pawn '{expected_pawn}' is missing from square {square}"
+                )
+            }
+            Self::InvalidWdl { wdl } => {
+                write!(f, "wdl field is {wdl}, expected 0 (black win), 1 (draw) or 2 (white win)")
+            }
             Self::InvalidFullmove { fullmove } => {
                 write!(f, "fullmove clock is {fullmove}, expected at least 1")
             }
@@ -166,72 +124,33 @@ impl fmt::Display for HeaderError {
 /// Everything that can be wrong with one packed move while replaying a game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MoveError {
-    NullMoveEncoding {
-        score: i16,
-    },
-    EmptyFromSquare {
-        from: usize,
-    },
-    WrongColorPiece {
-        from: usize,
-        piece: u8,
-        expected: Color,
-    },
-    OwnPieceCapture {
-        from: usize,
-        to: usize,
-    },
-    InvalidCastleTarget {
-        target: usize,
-    },
-    CastlingWithNonKing {
-        from: usize,
-        piece: u8,
-    },
-    EnPassantWithNonPawn {
-        from: usize,
-        piece: u8,
-    },
-    EnPassantTargetMismatch {
-        target: usize,
-        expected: Option<u8>,
-    },
-    PromotionWithNonPawn {
-        from: usize,
-        piece: u8,
-    },
-    PromotionOffBackRank {
-        from: usize,
-        to: usize,
-        expected_rank: usize,
-    },
-    NotPseudoLegal {
-        from: usize,
-        to: usize,
-        flag: &'static str,
-    },
-    IllegalMove {
-        from: usize,
-        to: usize,
-        flag: &'static str,
-    },
+    NullMoveEncoding { score: i16 },
+    EmptyFromSquare { from: usize },
+    WrongColorPiece { from: usize, piece: u8, expected: Color },
+    OwnPieceCapture { from: usize, to: usize },
+    InvalidCastleTarget { target: usize },
+    CastlingWithNonKing { from: usize, piece: u8 },
+    EnPassantWithNonPawn { from: usize, piece: u8 },
+    EnPassantTargetMismatch { target: usize, expected: Option<u8> },
+    PromotionWithNonPawn { from: usize, piece: u8 },
+    PromotionOffBackRank { from: usize, to: usize, expected_rank: usize },
+    NotPseudoLegal { from: usize, to: usize, flag: &'static str },
+    IllegalMove { from: usize, to: usize, flag: &'static str },
 }
 
 impl fmt::Display for MoveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NullMoveEncoding { score } => write!(
-                f,
-                "move field is zero but score is {score}; the game terminator must be all zeroes"
-            ),
+            Self::NullMoveEncoding { score } => {
+                write!(
+                    f,
+                    "move field is zero but score is {score}; the game terminator must be all zeroes"
+                )
+            }
             Self::EmptyFromSquare { from } => {
                 write!(f, "there is no piece on the from square {from}")
             }
-            Self::WrongColorPiece {
-                from,
-                piece,
-                expected,
-            } => write!(
+            Self::WrongColorPiece { from, piece, expected } => write!(
                 f,
                 "piece '{}' on square {from} does not belong to {expected:?} (side to move)",
                 Piece::to_char(*piece)
@@ -239,51 +158,57 @@ impl fmt::Display for MoveError {
             Self::OwnPieceCapture { from, to } => {
                 write!(f, "move {from}->{to} tries to capture a friendly piece")
             }
-            Self::InvalidCastleTarget { target } => write!(
-                f,
-                "castling encoding targets square {target}, which is not a corner rook square"
-            ),
-            Self::CastlingWithNonKing { from, piece } => write!(
-                f,
-                "castling encoding used for non-king piece '{}' on square {from}",
-                Piece::to_char(*piece)
-            ),
-            Self::EnPassantWithNonPawn { from, piece } => write!(
-                f,
-                "en-passant encoding used for non-pawn piece '{}' on square {from}",
-                Piece::to_char(*piece)
-            ),
-            Self::EnPassantTargetMismatch { target, expected } => match expected {
-                Some(expected) => write!(
+            Self::InvalidCastleTarget { target } => {
+                write!(
                     f,
-                    "en-passant target is {target}, but the board's en-passant square is {expected}"
-                ),
+                    "castling encoding targets square {target}, which is not a corner rook square"
+                )
+            }
+            Self::CastlingWithNonKing { from, piece } => {
+                write!(
+                    f,
+                    "castling encoding used for non-king piece '{}' on square {from}",
+                    Piece::to_char(*piece)
+                )
+            }
+            Self::EnPassantWithNonPawn { from, piece } => {
+                write!(
+                    f,
+                    "en-passant encoding used for non-pawn piece '{}' on square {from}",
+                    Piece::to_char(*piece)
+                )
+            }
+            Self::EnPassantTargetMismatch { target, expected } => match expected {
+                Some(expected) => {
+                    write!(
+                        f,
+                        "en-passant target is {target}, but the board's en-passant square is {expected}"
+                    )
+                }
                 None => write!(
                     f,
                     "en-passant target is {target}, but the board has no en-passant square"
                 ),
             },
-            Self::PromotionWithNonPawn { from, piece } => write!(
-                f,
-                "promotion encoding used for non-pawn piece '{}' on square {from}",
-                Piece::to_char(*piece)
-            ),
-            Self::PromotionOffBackRank {
-                from,
-                to,
-                expected_rank,
-            } => write!(
-                f,
-                "promotion {from}->{to} does not land on rank {expected_rank}"
-            ),
-            Self::NotPseudoLegal { from, to, flag } => write!(
-                f,
-                "move {from}->{to} ({flag}) is not generated as a pseudo-legal move"
-            ),
-            Self::IllegalMove { from, to, flag } => write!(
-                f,
-                "move {from}->{to} ({flag}) is pseudo-legal but illegal (leaves the king in check)"
-            ),
+            Self::PromotionWithNonPawn { from, piece } => {
+                write!(
+                    f,
+                    "promotion encoding used for non-pawn piece '{}' on square {from}",
+                    Piece::to_char(*piece)
+                )
+            }
+            Self::PromotionOffBackRank { from, to, expected_rank } => {
+                write!(f, "promotion {from}->{to} does not land on rank {expected_rank}")
+            }
+            Self::NotPseudoLegal { from, to, flag } => {
+                write!(f, "move {from}->{to} ({flag}) is not generated as a pseudo-legal move")
+            }
+            Self::IllegalMove { from, to, flag } => {
+                write!(
+                    f,
+                    "move {from}->{to} ({flag}) is pseudo-legal but illegal (leaves the king in check)"
+                )
+            }
         }
     }
 }
@@ -301,15 +226,16 @@ pub enum VerifyError {
 impl fmt::Display for VerifyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TruncatedHeader {
-                bytes_read,
-                expected,
-            } => write!(f, "truncated header: read {bytes_read} of {expected} bytes"),
+            Self::TruncatedHeader { bytes_read, expected } => {
+                write!(f, "truncated header: read {bytes_read} of {expected} bytes")
+            }
             Self::Header(error) => write!(f, "invalid header: {error}"),
-            Self::TruncatedMove { bytes_read, ply } => write!(
-                f,
-                "truncated move record at ply {ply}: read {bytes_read} of {MOVE_RECORD_SIZE} bytes"
-            ),
+            Self::TruncatedMove { bytes_read, ply } => {
+                write!(
+                    f,
+                    "truncated move record at ply {ply}: read {bytes_read} of {MOVE_RECORD_SIZE} bytes"
+                )
+            }
             Self::MissingTerminator { plies } => {
                 write!(f, "missing 0u32 terminator after {plies} plies")
             }
@@ -392,10 +318,7 @@ pub fn run_verification(path: &str) -> VerifyReport {
         uci_print!("  {error}");
     }
     if report.errors.len() > MAX_PRINTED_ERRORS {
-        uci_print!(
-            "  ... {} more error(s) not shown",
-            report.errors.len() - MAX_PRINTED_ERRORS
-        );
+        uci_print!("  ... {} more error(s) not shown", report.errors.len() - MAX_PRINTED_ERRORS);
     }
 
     let status = if report.is_ok() { "PASSED" } else { "FAILED" };
@@ -559,16 +482,10 @@ fn header_to_board(header: &PackedBoard) -> Result<Board, HeaderError> {
     let piece_count = occ.count_ones() as usize;
 
     if piece_count > 32 {
-        return Err(HeaderError::TooManyPieces {
-            pieces: piece_count,
-        });
+        return Err(HeaderError::TooManyPieces { pieces: piece_count });
     }
 
-    let side_to_move = if header.stm_ep & 0x80 == 0 {
-        Color::White
-    } else {
-        Color::Black
-    };
+    let side_to_move = if header.stm_ep & 0x80 == 0 { Color::White } else { Color::Black };
     let ep_code = header.stm_ep & 0x7F;
 
     if ep_code > 64 {
@@ -578,9 +495,7 @@ fn header_to_board(header: &PackedBoard) -> Result<Board, HeaderError> {
         return Err(HeaderError::InvalidWdl { wdl: header.wdl });
     }
     if header.fullmove == 0 {
-        return Err(HeaderError::InvalidFullmove {
-            fullmove: header.fullmove,
-        });
+        return Err(HeaderError::InvalidFullmove { fullmove: header.fullmove });
     }
 
     let mut squares = [None::<char>; 64];
@@ -593,11 +508,7 @@ fn header_to_board(header: &PackedBoard) -> Result<Board, HeaderError> {
 
     while let Some(square) = pop_lsb(&mut occ_iter) {
         let byte = header.pcs[piece_index / 2];
-        let nibble = if piece_index % 2 == 0 {
-            byte & 0x0F
-        } else {
-            byte >> 4
-        };
+        let nibble = if piece_index % 2 == 0 { byte & 0x0F } else { byte >> 4 };
 
         let piece_code = nibble & 0x07;
         let is_black = (nibble & 0x08) != 0;
@@ -690,21 +601,14 @@ fn header_to_board(header: &PackedBoard) -> Result<Board, HeaderError> {
                         castling[2] = true;
                     }
                     _ => {
-                        return Err(HeaderError::CastlingRookOutsideCorner {
-                            piece_index,
-                            square,
-                        });
+                        return Err(HeaderError::CastlingRookOutsideCorner { piece_index, square });
                     }
                 }
 
                 if is_black { 'r' } else { 'R' }
             }
             7 => {
-                return Err(HeaderError::InvalidPieceCode {
-                    piece_index,
-                    square,
-                    nibble,
-                });
+                return Err(HeaderError::InvalidPieceCode { piece_index, square, nibble });
             }
             _ => unreachable!(),
         };
@@ -751,10 +655,7 @@ fn header_to_board(header: &PackedBoard) -> Result<Board, HeaderError> {
         };
 
         if ep_rank != expected_rank {
-            return Err(HeaderError::EnPassantWrongRank {
-                square: ep_square,
-                side_to_move,
-            });
+            return Err(HeaderError::EnPassantWrongRank { square: ep_square, side_to_move });
         }
 
         if squares[ep_square].is_some() {
@@ -801,11 +702,7 @@ fn header_to_board(header: &PackedBoard) -> Result<Board, HeaderError> {
     }
 
     fen.push(' ');
-    fen.push(if side_to_move == Color::White {
-        'w'
-    } else {
-        'b'
-    });
+    fen.push(if side_to_move == Color::White { 'w' } else { 'b' });
 
     fen.push(' ');
     let mut any_castling = false;
@@ -873,11 +770,7 @@ fn unpack_move_checked(packed: u16, board: &Board) -> Result<Move, MoveError> {
         Color::Black => Piece::BLACK,
     };
     if Piece::get_color(piece) != own_color {
-        return Err(MoveError::WrongColorPiece {
-            from,
-            piece,
-            expected: side_to_move,
-        });
+        return Err(MoveError::WrongColorPiece { from, piece, expected: side_to_move });
     }
 
     let is_capture = board.all_occ() & (1u64 << to) != 0;
@@ -932,17 +825,9 @@ fn unpack_move_checked(packed: u16, board: &Board) -> Result<Move, MoveError> {
                 return Err(MoveError::PromotionWithNonPawn { from, piece });
             }
 
-            let expected_rank = if Piece::get_color(piece) == Piece::WHITE {
-                7
-            } else {
-                0
-            };
+            let expected_rank = if Piece::get_color(piece) == Piece::WHITE { 7 } else { 0 };
             if to / 8 != expected_rank {
-                return Err(MoveError::PromotionOffBackRank {
-                    from,
-                    to,
-                    expected_rank,
-                });
+                return Err(MoveError::PromotionOffBackRank { from, to, expected_rank });
             }
 
             if is_capture {
@@ -997,17 +882,13 @@ fn replay_game<R: Read>(reader: &mut R, board: &mut Board) -> ReplayOutcome {
         };
 
         if bytes_read == 0 {
-            outcome
-                .errors
-                .push((Some(ply), VerifyError::MissingTerminator { plies: ply }));
+            outcome.errors.push((Some(ply), VerifyError::MissingTerminator { plies: ply }));
             return outcome;
         }
 
         if bytes_read < MOVE_RECORD_SIZE {
             outcome.bytes_consumed += bytes_read as u64;
-            outcome
-                .errors
-                .push((Some(ply), VerifyError::TruncatedMove { bytes_read, ply }));
+            outcome.errors.push((Some(ply), VerifyError::TruncatedMove { bytes_read, ply }));
             return outcome;
         }
 
@@ -1025,10 +906,7 @@ fn replay_game<R: Read>(reader: &mut R, board: &mut Board) -> ReplayOutcome {
         if packed == 0 {
             outcome.errors.push((
                 Some(ply),
-                VerifyError::Move {
-                    packed,
-                    error: MoveError::NullMoveEncoding { score },
-                },
+                VerifyError::Move { packed, error: MoveError::NullMoveEncoding { score } },
             ));
             finish_after_error(reader, &mut outcome);
             return outcome;
@@ -1037,9 +915,7 @@ fn replay_game<R: Read>(reader: &mut R, board: &mut Board) -> ReplayOutcome {
         let mv = match unpack_move_checked(packed, board) {
             Ok(mv) => mv,
             Err(error) => {
-                outcome
-                    .errors
-                    .push((Some(ply), VerifyError::Move { packed, error }));
+                outcome.errors.push((Some(ply), VerifyError::Move { packed, error }));
                 finish_after_error(reader, &mut outcome);
                 return outcome;
             }
@@ -1098,9 +974,7 @@ fn finish_after_error<R: Read>(reader: &mut R, outcome: &mut ReplayOutcome) {
             } else {
                 outcome.errors.push((
                     Some(outcome.plies as usize),
-                    VerifyError::MissingTerminator {
-                        plies: outcome.plies as usize,
-                    },
+                    VerifyError::MissingTerminator { plies: outcome.plies as usize },
                 ));
             }
         }
@@ -1174,10 +1048,7 @@ mod tests {
             board.make_move(&mv);
         }
 
-        ViriGame {
-            header,
-            moves: packed,
-        }
+        ViriGame { header, moves: packed }
     }
 
     #[test]
@@ -1249,10 +1120,7 @@ mod tests {
         assert_eq!(report.errors[0].ply, Some(0));
         assert!(matches!(
             report.errors[0].error,
-            VerifyError::Move {
-                error: MoveError::NotPseudoLegal { .. },
-                ..
-            }
+            VerifyError::Move { error: MoveError::NotPseudoLegal { .. }, .. }
         ));
     }
 
@@ -1272,9 +1140,6 @@ mod tests {
 
         assert_eq!(report.games_seen, 1);
         assert_eq!(report.games_failed, 1);
-        assert!(matches!(
-            report.errors[0].error,
-            VerifyError::MissingTerminator { plies: 4 }
-        ));
+        assert!(matches!(report.errors[0].error, VerifyError::MissingTerminator { plies: 4 }));
     }
 }

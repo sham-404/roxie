@@ -287,12 +287,7 @@ pub static INDICES: LazyLock<TbIndices> = LazyLock::new(|| {
         }
     }
 
-    TbIndices {
-        binomial,
-        pawn_idx,
-        pawn_factor_file,
-        pawn_factor_rank,
-    }
+    TbIndices { binomial, pawn_idx, pawn_factor_file, pawn_factor_rank }
 });
 
 #[cfg(unix)]
@@ -429,11 +424,7 @@ mod os_mmap {
                 return Err(std::io::Error::last_os_error());
             }
 
-            Ok(Self {
-                ptr,
-                len,
-                map_handle,
-            })
+            Ok(Self { ptr, len, map_handle })
         }
 
         pub fn ptr(&self) -> *const u8 {
@@ -534,11 +525,7 @@ pub fn init_tb(path_str: &str) {
     let separator = if cfg!(windows) { ';' } else { ':' };
     let mut max_found_pieces = 0;
 
-    for dir_path in path_str
-        .split(separator)
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-    {
+    for dir_path in path_str.split(separator).map(str::trim).filter(|p| !p.is_empty()) {
         paths.push(dir_path.to_string());
 
         let Ok(entries) = std::fs::read_dir(dir_path) else {
@@ -587,14 +574,8 @@ pub fn get_tb_filename(board: &Board, flip: bool) -> String {
     let c1 = if flip { Piece::BLACK } else { Piece::WHITE };
     let c2 = if flip { Piece::WHITE } else { Piece::BLACK };
 
-    let pieces = [
-        Piece::KING,
-        Piece::QUEEN,
-        Piece::ROOK,
-        Piece::BISHOP,
-        Piece::KNIGHT,
-        Piece::PAWN,
-    ];
+    let pieces =
+        [Piece::KING, Piece::QUEEN, Piece::ROOK, Piece::BISHOP, Piece::KNIGHT, Piece::PAWN];
     let chars = ['K', 'Q', 'R', 'B', 'N', 'P'];
 
     let mut s = String::new();
@@ -634,11 +615,7 @@ unsafe fn init_enc_info(
         }
 
         let order = (*data >> shift) & 0x0f;
-        let order2 = if more_pawns {
-            (*data.add(1) >> shift) & 0x0f
-        } else {
-            0x0f
-        };
+        let order2 = if more_pawns { (*data.add(1) >> shift) & 0x0f } else { 0x0f };
 
         let mut k = if enc != PIECE_ENC {
             pawns[0] as usize
@@ -683,10 +660,7 @@ unsafe fn init_enc_info(
                 };
             } else if idx == order2 {
                 ei.factor[ei.norm[0] as usize] = f;
-                f *= subfactor(
-                    ei.norm[ei.norm[0] as usize] as usize,
-                    48 - (ei.norm[0] as usize),
-                );
+                f *= subfactor(ei.norm[ei.norm[0] as usize] as usize, 48 - (ei.norm[0] as usize));
             } else {
                 ei.factor[k] = f;
                 f *= subfactor(ei.norm[k] as usize, n);
@@ -747,11 +721,8 @@ pub unsafe fn setup_pairs(
     let new_offset = offset + 12 + 2 * h + 3 * num_syms + (num_syms & 1);
     let num_indices = (tb_size + (1 << idx_bits) - 1) >> idx_bits;
 
-    let sizes = [
-        6 * num_indices,
-        2 * (num_blocks as usize),
-        (real_num_blocks as usize) << block_size,
-    ];
+    let sizes =
+        [6 * num_indices, 2 * (num_blocks as usize), (real_num_blocks as usize) << block_size];
 
     unsafe {
         d.base[h - 1] = 0;
@@ -795,16 +766,8 @@ unsafe fn calc_sym_len(d: &mut PairsData, s: usize, seen: &mut [bool]) {
             if !seen[s2] {
                 calc_sym_len(d, s2, seen);
             }
-            let l1 = if s1 < d.sym_len.len() {
-                d.sym_len[s1]
-            } else {
-                0
-            };
-            let l2 = if s2 < d.sym_len.len() {
-                d.sym_len[s2]
-            } else {
-                0
-            };
+            let l1 = if s1 < d.sym_len.len() { d.sym_len[s1] } else { 0 };
+            let l2 = if s2 < d.sym_len.len() { d.sym_len[s2] } else { 0 };
             d.sym_len[s] = l1.wrapping_add(l2).wrapping_add(1);
         }
 
@@ -903,15 +866,8 @@ pub unsafe fn load_tb_tables(file_name: &str) -> Option<BaseEntry> {
                     enc,
                 );
             }
-            data = data.add(
-                be.num as usize
-                    + 1
-                    + if be.has_pawns && be.pawns[1] > 0 {
-                        1
-                    } else {
-                        0
-                    },
-            );
+            data =
+                data.add(be.num as usize + 1 + if be.has_pawns && be.pawns[1] > 0 { 1 } else { 0 });
         }
 
         if (data as usize) & 1 != 0 {
@@ -1024,11 +980,7 @@ pub unsafe fn load_tb_tables(file_name: &str) -> Option<BaseEntry> {
                         data = data.add(
                             be.num as usize
                                 + 1
-                                + if be.has_pawns && be.pawns[1] > 0 {
-                                    1
-                                } else {
-                                    0
-                                },
+                                + if be.has_pawns && be.pawns[1] > 0 { 1 } else { 0 },
                         );
                     }
 
@@ -1059,11 +1011,8 @@ pub unsafe fn load_tb_tables(file_name: &str) -> Option<BaseEntry> {
 
                     be.dtz_map = data as usize;
                     for t in 0..num_tables {
-                        let flags = if !be.has_pawns {
-                            be.piece_dtz_flags
-                        } else {
-                            be.pawn_dtz_flags[t]
-                        };
+                        let flags =
+                            if !be.has_pawns { be.piece_dtz_flags } else { be.pawn_dtz_flags[t] };
                         if (flags & 2) != 0 {
                             if (flags & 16) == 0 {
                                 for i in 0..4 {
@@ -1374,16 +1323,8 @@ fn fill_squares(
     }
 
     let pc = pieces[i];
-    let color = if (pc >> 3) == 0 {
-        Piece::WHITE
-    } else {
-        Piece::BLACK
-    };
-    let color = if flip {
-        color ^ (Piece::WHITE | Piece::BLACK)
-    } else {
-        color
-    };
+    let color = if (pc >> 3) == 0 { Piece::WHITE } else { Piece::BLACK };
+    let color = if flip { color ^ (Piece::WHITE | Piece::BLACK) } else { color };
 
     let piece_type = Piece::get_type(pc);
 
@@ -1526,14 +1467,7 @@ pub unsafe fn probe_dtz_table(board: &Board, wdl: i32, success: &mut i32) -> i32
             i = fill_squares(board, &be.ei_dtz[ei_idx].pieces, flip, 0, &mut p, i);
         }
     } else {
-        let mut i = fill_squares(
-            board,
-            &be.ei_dtz[0].pieces,
-            flip,
-            flip_mask(flip),
-            &mut p,
-            0,
-        );
+        let mut i = fill_squares(board, &be.ei_dtz[0].pieces, flip, flip_mask(flip), &mut p, 0);
         t = leading_pawn(&mut p, &be, FILE_ENC);
         let flags = be.pawn_dtz_flags[t];
         if (flags & 1) != (if bside { 1 } else { 0 }) && !be.symmetric {
@@ -1542,14 +1476,7 @@ pub unsafe fn probe_dtz_table(board: &Board, wdl: i32, success: &mut i32) -> i32
         }
         ei_idx = t;
         while i < be.num as usize {
-            i = fill_squares(
-                board,
-                &be.ei_dtz[ei_idx].pieces,
-                flip,
-                flip_mask(flip),
-                &mut p,
-                i,
-            );
+            i = fill_squares(board, &be.ei_dtz[ei_idx].pieces, flip, flip_mask(flip), &mut p, i);
         }
     }
 
@@ -1562,26 +1489,18 @@ pub unsafe fn probe_dtz_table(board: &Board, wdl: i32, success: &mut i32) -> i32
         let w = decompress_pairs(precomp, idx);
 
         let mut v = w[0] as i32 + (((w[1] & 0x0f) as i32) << 8);
-        let flags = if !be.has_pawns {
-            be.piece_dtz_flags
-        } else {
-            be.pawn_dtz_flags[t]
-        };
+        let flags = if !be.has_pawns { be.piece_dtz_flags } else { be.pawn_dtz_flags[t] };
 
         if (flags & 2) != 0 {
             let m = WDL_TO_MAP[(wdl + 2) as usize];
-            let map_idx = if !be.has_pawns {
-                be.piece_dtz_map_idx[m]
-            } else {
-                be.pawn_dtz_map_idx[t][m]
-            };
+            let map_idx =
+                if !be.has_pawns { be.piece_dtz_map_idx[m] } else { be.pawn_dtz_map_idx[t][m] };
 
             if (flags & 16) == 0 {
                 v = *((be.dtz_map as *const u8).add(map_idx as usize + v as usize)) as i32;
             } else {
-                let ptr = (be.dtz_map as *const u8)
-                    .cast::<u16>()
-                    .add(map_idx as usize + v as usize);
+                let ptr =
+                    (be.dtz_map as *const u8).cast::<u16>().add(map_idx as usize + v as usize);
                 let bytes = std::slice::from_raw_parts(ptr as *const u8, 2);
                 v = u16::from_le_bytes([bytes[0], bytes[1]]) as i32;
             }
@@ -1751,11 +1670,7 @@ pub fn probe_dtz(board: &mut Board, success: &mut i32) -> i32 {
         return WDL_TO_DTZ[(wdl + 2) as usize] + if wdl > 0 { dtz } else { -dtz };
     }
 
-    let mut best = if wdl > 0 {
-        i32::MAX
-    } else {
-        WDL_TO_DTZ[(wdl + 2) as usize]
-    };
+    let mut best = if wdl > 0 { i32::MAX } else { WDL_TO_DTZ[(wdl + 2) as usize] };
 
     let mut moves = board.gen_moves();
     board.filter_illegal(&mut moves);
@@ -1905,11 +1820,7 @@ pub fn root_probe_dtz(
             -MATE as i32 + MAX_PLY as i32 - 1
         };
 
-        rm.moves.push(TbRootMove {
-            mv,
-            tb_rank: r,
-            tb_score: score,
-        });
+        rm.moves.push(TbRootMove { mv, tb_rank: r, tb_score: score });
     }
 
     true

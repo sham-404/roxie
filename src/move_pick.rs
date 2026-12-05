@@ -53,11 +53,8 @@ impl Board {
         // Promotions
         if flag.is_promo() {
             let promo_val = flag.get_promo_value() as i32;
-            let score = if flag.is_capture() {
-                80_000_000 + promo_val
-            } else {
-                60_000_000 + promo_val
-            };
+            let score =
+                if flag.is_capture() { 80_000_000 + promo_val } else { 60_000_000 + promo_val };
             return score;
         }
 
@@ -368,13 +365,8 @@ impl Engine {
                 Phase::CounterMove => {
                     picker.phase = Phase::GenerateQuiets;
                     let counter_mv = self.counter_moves.get(picker.prev_mv);
-                    if ![
-                        picker.tt_move,
-                        picker.killers[0],
-                        picker.killers[1],
-                        Move::NULL,
-                    ]
-                    .contains(&counter_mv)
+                    if ![picker.tt_move, picker.killers[0], picker.killers[1], Move::NULL]
+                        .contains(&counter_mv)
                         && self.board.is_pseudo_legal_mv(counter_mv)
                     {
                         return Some(counter_mv);
