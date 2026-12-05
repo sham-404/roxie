@@ -91,6 +91,12 @@ impl Engine {
         self.game_history.clone_from(&other.game_history);
     }
 
+    pub fn setup_pos(&mut self, fen: &str) {
+        self.board = Board::load_fen(fen);
+        self.game_history.clear();
+        self.game_history.push(self.board.get_hash());
+    }
+
     pub fn child(&self, thread_id: u16) -> Self {
         Self {
             board: self.board,

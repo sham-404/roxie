@@ -287,10 +287,7 @@ impl UCI {
                     }
 
                     let fen = fen_parts.join(" ");
-                    engine.board = Board::load_fen(&fen);
-                    let fen_hash = engine.board.get_hash();
-                    engine.game_history.clear();
-                    engine.game_history.push(fen_hash);
+                    engine.setup_pos(&fen);
 
                     // if we broke out of the loop because we hit "moves",
                     // the remaining items in `commands` are the actual moves.

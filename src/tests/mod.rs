@@ -18,8 +18,7 @@ fn move_gen() {
     init_all();
 
     let mut engine: Engine = Engine::new();
-    engine.board =
-        Board::load_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
+    engine.setup_pos("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
 
     let start = Instant::now();
     let nodes = perft(&mut engine.board, 5);
@@ -39,8 +38,7 @@ fn move_gen() {
 fn search() {
     init_all();
     let mut engine = Engine::new();
-    engine.board =
-        Board::load_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
+    engine.setup_pos("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - ");
 
     let depth = 15;
     let start = Instant::now();

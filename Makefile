@@ -95,14 +95,25 @@ release: avx512 avx2 generic-x86 win-all ## Build all Linux and Windows x86_64 r
 spsa: ## Build with tunable search parameters exposed as UCI options (SPSA)
 	RUSTFLAGS="$(BEST_FLAG)" cargo rustc --release --features spsa --bin $(EXE) -- --emit link=$(EXE)-spsa
 
-pgo: ## Auto-detect CPU and run a full Profile-Guided Optimization build
-	@echo "Instrumenting for $(BEST_TARGET)..."
-	RUSTFLAGS="$(BEST_FLAG)" cargo pgo instrument
-	@echo "Running engine benchmarks to gather PGO profiling data..."
-	cargo pgo run -- bench
-	@echo "Recompiling with PGO data and $(BEST_TARGET) optimizations..."
-	RUSTFLAGS="$(BEST_FLAG)" cargo pgo optimize
-	mv "target/$(TARGET)/release/$(EXE)" "$(EXE)-pgo-$(BEST_TARGET)"
+LLVM_PROFDATA := $(shell rustc --print sysroot)/lib/rustlib/$(TARGET)/bin/llvm-profdata
+PGO_DIR       := $(CURDIR)/target/pgo-profiles
+PGO_INST_FLAG := -C target-cpu=x86-64-v3 -C target-feature=+avx2,+bmi2,+popcnt
+
+LLVM_PROFDATA := $(shell rustc --print sysroot)/lib/rustlib/$(TARGET)/bin/llvm-profdata
+PGO_DIR       := $(CURDIR)/target/pgo-profiles
+
+pgo: ## Auto-detect CPU and run a clean PGO build with zero hash mismatches
+	@rm -rf "$(PGO_DIR)" && mkdir -p "$(PGO_DIR)"
+	@echo "1/3 Instrumenting $(EXE) for $(BEST_TARGET)..."
+	RUSTFLAGS="$(subst -C strip=symbols,,$(BEST_FLAG)) -C profile-generate=$(PGO_DIR)" \
+		cargo rustc --release --bin $(EXE) -- --emit link=$(EXE)-pgo-inst
+	@echo "2/3 Running bench to collect profile..."
+	./$(EXE)-pgo-inst bench > /dev/null
+	@$(LLVM_PROFDATA) merge -o "$(PGO_DIR)/merged.profdata" "$(PGO_DIR)"
+	@echo "3/3 Building PGO-optimized $(EXE)-pgo-$(BEST_TARGET)..."
+	RUSTFLAGS="$(BEST_FLAG) -C profile-use=$(PGO_DIR)/merged.profdata -C llvm-args=-pgo-warn-missing-function" \
+		cargo rustc --release --bin $(EXE) -- --emit link=$(EXE)-pgo-$(BEST_TARGET)
+	@rm -f "$(EXE)-pgo-inst"
 
 clean: ## Clean build artifacts
 	cargo clean
