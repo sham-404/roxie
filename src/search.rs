@@ -70,11 +70,16 @@ impl Engine {
         // the search. overall, the whole shared state is mutated only by
         // the main search, except probing the tt by the worker threads
         // of course
+        //
+        // Even tho the abort is set as false in [`UCI`] loop before
+        // calling the search_ids(), we are setting it to false again
+        // so that if anyone called search_ids directly via [`Engine`]
+        // struct (like tests and all), abort flag is needed to be
+        // handled explicitely
         if self.thread_id == 0 {
             self.shared.abort.store(false, Ordering::Relaxed);
-            self.shared.tt.inc_generation();
-            self.shared.nodes.store(0, Ordering::Relaxed);
         }
+
         let mut info = SearchInfo::new();
         info.tb_pieces_limit = tbprobe::PROBE_MAX_PIECES.load(Ordering::Relaxed);
 
@@ -161,6 +166,19 @@ impl Engine {
                 param!(ASP_DELTA_2),
                 param!(ASP_DELTA_3),
             ];
+
+            // Helper engine checks if the current depth is assigned for skipping, and
+            // skips it if any other threads have searched it completely
+            if self.thread_id > 0 && d > param!(MIN_DEPTH_FOR_DEPTH_SKIPPING) {
+                let period: u16 = if self.thread_id % 2 == 1 { 2 } else { 3 };
+                let phase: u16 = (self.thread_id / 2) % period;
+
+                if d % period == phase
+                    && self.shared.searched_depths[d as usize].load(Ordering::Relaxed) >= 1
+                {
+                    continue;
+                }
+            }
 
             let mut delta = deltas[self.thread_id as usize % 4];
 
@@ -378,6 +396,8 @@ impl Engine {
             // total nodes of global count + unbatched nodes of current node (thread 0, as
             // that nodes data only is used for printing and stuff)
             info.stats.nodes = (last_iteration_nodes_at_end + (info.nodes & 2047)) as usize;
+
+            self.shared.searched_depths[d as usize].fetch_add(1, Ordering::Relaxed);
 
             last_complete_info = info.clone();
 

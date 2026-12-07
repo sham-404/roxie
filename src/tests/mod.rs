@@ -39,7 +39,7 @@ fn search() {
 
     let depth = 15;
     let start = Instant::now();
-    let data = engine.search_ids(&SearchLimits::with_depth(depth), |_| {});
+    let data = engine.search_without_uci(&SearchLimits::with_depth(depth), |_| {});
     let duration = start.elapsed();
 
     let secs = duration.as_secs_f64();

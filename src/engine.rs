@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
 };
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
     items::{GameHistory, Move, Piece, PieceInfo},
     network::{EvalBuf, HL1, NETWORK},
     param,
-    search::MAX_HISTORY,
+    search::{MAX_HISTORY, SearchInfo, SearchLimits},
     tt::TranspositionTable,
     uci_print,
 };
@@ -19,6 +19,10 @@ pub struct SharedState {
     pub tt: Arc<TranspositionTable>,
     pub abort: Arc<AtomicBool>,
     pub nodes: Arc<AtomicU64>,
+    /// Array of u16, indicating how many workers have
+    /// searched at that depth, used for depth skipping
+    /// of helper threads
+    pub searched_depths: Arc<[AtomicU16; MAX_PLY + 1]>,
 }
 
 impl SharedState {
@@ -26,6 +30,10 @@ impl SharedState {
         self.tt.clear();
         self.abort.store(false, Ordering::Relaxed);
         self.nodes.store(0, Ordering::Relaxed);
+
+        for depth in self.searched_depths.iter() {
+            depth.store(0, Ordering::Relaxed);
+        }
     }
 }
 
@@ -57,6 +65,7 @@ impl Engine {
         let board = Board::start_pos();
         let mut game_history = GameHistory::new();
         game_history.push(board.get_hash());
+        const ATOMIC_0U16: AtomicU16 = AtomicU16::new(0);
 
         Self {
             board,
@@ -80,6 +89,7 @@ impl Engine {
                 tt: Arc::new(TranspositionTable::new(16)),
                 abort: Arc::new(AtomicBool::new(false)),
                 nodes: Arc::new(AtomicU64::new(0)),
+                searched_depths: Arc::new([ATOMIC_0U16; MAX_PLY + 1]),
             },
         }
     }
@@ -95,6 +105,29 @@ impl Engine {
         self.board = Board::load_fen(fen);
         self.game_history.clear();
         self.game_history.push(self.board.get_hash());
+    }
+
+    /// single threaded search where the [`Engine`] struct contents
+    /// are refreshed and ready for the go commands. (in [`UCI`],
+    /// the prepare_for_go() is handled explicitely)
+    pub fn search_without_uci<F>(&mut self, limits: &SearchLimits, on_iteration: F) -> SearchInfo
+    where
+        F: FnMut(&SearchInfo),
+    {
+        self.prepare_for_go();
+        self.search_ids(limits, on_iteration)
+    }
+
+    /// Updates the shared resources of [`Engine`] with respect to
+    /// the uci `go` command
+    pub fn prepare_for_go(&self) {
+        self.shared.abort.store(false, Ordering::Relaxed);
+        self.shared.tt.inc_generation();
+        self.shared.nodes.store(0, Ordering::Relaxed);
+
+        for depth in self.shared.searched_depths.iter() {
+            depth.store(0, Ordering::Relaxed);
+        }
     }
 
     pub fn child(&self, thread_id: u16) -> Self {

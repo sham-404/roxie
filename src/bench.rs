@@ -60,7 +60,7 @@ pub fn run_bench() {
         engine.reset();
         engine.setup_pos(fen);
 
-        let res = engine.search_ids(&&SearchLimits::with_depth(depth), |info| {
+        let res = engine.search_without_uci(&&SearchLimits::with_depth(depth), |info| {
             info.print();
         });
 

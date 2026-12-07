@@ -357,7 +357,7 @@ pub fn play_game(
 
         let stm = engine.board.side_to_move();
         let worker_abort = std::sync::Arc::clone(&engine.shared.abort);
-        let res = engine.search_ids(limits, |_| {
+        let res = engine.search_without_uci(limits, |_| {
             if stop_signal.load(Ordering::Relaxed) {
                 worker_abort.store(true, Ordering::Relaxed);
             }

@@ -214,7 +214,9 @@ impl UCI {
             // Helpers are spawned before thread 0 enters search_ids(), which is
             // the only place that normally clears the abort flag. Clear it here
             // so helpers cannot observe a stale `true` from the previous search.
-            base_engine.shared.abort.store(false, Ordering::Relaxed);
+            // Also update the other shared states of the [`Engine`] before starting
+            // the search
+            base_engine.prepare_for_go();
 
             let data = thread::scope(|s| {
                 let mut helper_handles =
@@ -361,6 +363,7 @@ impl UCI {
                     tt: Arc::new(TranspositionTable::new(val)),
                     abort: Arc::clone(&engine.shared.abort),
                     nodes: Arc::clone(&engine.shared.nodes),
+                    searched_depths: Arc::clone(&engine.shared.searched_depths),
                 };
 
                 engine.shared.tt.info();
