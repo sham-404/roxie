@@ -14,7 +14,7 @@ use crate::{
         tbprobe::{self, TbRootMoves},
     },
     tt::{TTEntry, TTFlag},
-    uci::{GoControl, MAX_DEPTH},
+    uci::{GoControl, MAX_DEPTH, best_thread_result},
     uci_print,
 };
 
@@ -398,6 +398,7 @@ impl Engine {
             info.stats.nodes = (last_iteration_nodes_at_end + (info.nodes & 2047)) as usize;
 
             self.shared.searched_depths[d as usize].fetch_add(1, Ordering::Relaxed);
+            self.shared.vote_slots[self.thread_id as usize].store(best_move, best_score, d);
 
             last_complete_info = info.clone();
 
@@ -405,7 +406,23 @@ impl Engine {
 
             //// dynamic time management (DTM)
             if self.thread_id == 0 && cur_soft_time.is_some() {
+                let num_threads = self.shared.num_threads.load(Ordering::Relaxed);
                 let mut time_factor = 1.0;
+
+                let (best_move, best_score) = if num_threads > 1 {
+                    let best_idx = best_thread_result(&self.shared.vote_slots[..num_threads]);
+                    let (mv, score, depth) = self.shared.vote_slots[best_idx].unpack();
+                    if depth > 0 && mv != Move::NULL {
+                        if mv != best_move {
+                            best_mv_nodes = 0;
+                        }
+                        (mv, score)
+                    } else {
+                        (best_move, best_score)
+                    }
+                } else {
+                    (best_move, best_score)
+                };
 
                 // Ensuring best move is stable in the first place
                 let best_mv_is_stable = best_move == best_mv_prev_depth;
@@ -446,11 +463,11 @@ impl Engine {
                 // Update only the current working soft limit. Hard time remains untouched.
                 cur_soft_time = Some(Duration::from_millis(new_soft_millis.min(hard_millis)));
                 local_limits.soft_time = cur_soft_time;
+
+                best_score_prev_depth = best_score;
+                best_mv_prev_depth = best_move;
             }
             //// dynamic time management
-
-            best_score_prev_depth = best_score;
-            best_mv_prev_depth = best_move;
 
             // if it reached the cur solf limit, searching further is probably useless
             // time is checked only by thread 0 (main search)

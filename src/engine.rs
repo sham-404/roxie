@@ -1,18 +1,73 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering},
 };
 
 use crate::{
     board::Board,
-    r#const::{BLACK, MAX_PLY, WHITE},
+    r#const::{BLACK, MATE, MAX_PLY, WHITE},
     items::{GameHistory, Move, Piece, PieceInfo},
     network::{EvalBuf, HL1, NETWORK},
     param,
     search::{MAX_HISTORY, SearchInfo, SearchLimits},
     tt::TranspositionTable,
+    uci::MAX_THREADS,
     uci_print,
 };
+
+#[repr(align(64))]
+pub struct ThreadVote(pub AtomicU64);
+
+impl ThreadVote {
+    const MOVE_BITS: u64 = 16;
+    const SCORE_BITS: u64 = 16;
+    const DEPTH_BITS: u64 = 16;
+
+    const MOVE_SHIFT: u64 = 0;
+    const SCORE_SHIFT: u64 = 16;
+    const DEPTH_SHIFT: u64 = 32;
+
+    const MOVE_MASK: u64 = ((1 << Self::MOVE_BITS) - 1) << Self::MOVE_SHIFT;
+    const SCORE_MASK: u64 = ((1 << Self::SCORE_BITS) - 1) << Self::SCORE_SHIFT;
+    const DEPTH_MASK: u64 = ((1 << Self::DEPTH_BITS) - 1) << Self::DEPTH_SHIFT;
+
+    #[inline(always)]
+    fn pack(mv: u16, score: i16, depth: u16) -> u64 {
+        let u16_score = (score as i32 + MATE as i32) as u16;
+
+        ((mv as u64) << Self::MOVE_SHIFT)
+            | ((u16_score as u64) << Self::SCORE_SHIFT)
+            | ((depth as u64) << Self::DEPTH_SHIFT)
+    }
+
+    #[inline(always)]
+    pub fn store(&self, mv: Move, score: i16, depth: u16) {
+        self.0.store(Self::pack(mv.0, score, depth), Ordering::Release);
+    }
+
+    #[inline(always)]
+    pub fn clear(&self) {
+        self.0.store(0, Ordering::Release);
+    }
+
+    #[inline(always)]
+    pub fn unpack(&self) -> (Move, i16, u16) {
+        let raw = self.0.load(Ordering::Acquire);
+
+        let mv_bit = ((raw & Self::MOVE_MASK) >> Self::MOVE_SHIFT) as u16;
+        let u16_score = ((raw & Self::SCORE_MASK) >> Self::SCORE_SHIFT) as u16;
+        let score = (u16_score as i32 - MATE as i32) as i16;
+        let depth = ((raw & Self::DEPTH_MASK) >> Self::DEPTH_SHIFT) as u16;
+
+        (Move(mv_bit), score, depth)
+    }
+}
+
+impl Default for ThreadVote {
+    fn default() -> Self {
+        Self(AtomicU64::new(0))
+    }
+}
 
 #[derive(Clone)]
 pub struct SharedState {
@@ -23,6 +78,8 @@ pub struct SharedState {
     /// searched at that depth, used for depth skipping
     /// of helper threads
     pub searched_depths: Arc<[AtomicU16; MAX_PLY + 1]>,
+    pub vote_slots: Arc<[ThreadVote]>,
+    pub num_threads: Arc<AtomicUsize>,
 }
 
 impl SharedState {
@@ -33,6 +90,10 @@ impl SharedState {
 
         for depth in self.searched_depths.iter() {
             depth.store(0, Ordering::Relaxed);
+        }
+
+        for vote in self.vote_slots.iter() {
+            vote.clear();
         }
     }
 }
@@ -66,6 +127,7 @@ impl Engine {
         let mut game_history = GameHistory::new();
         game_history.push(board.get_hash());
         const ATOMIC_0U16: AtomicU16 = AtomicU16::new(0);
+        const EMPTY_VOTE: ThreadVote = ThreadVote(AtomicU64::new(0));
 
         Self {
             board,
@@ -90,6 +152,8 @@ impl Engine {
                 abort: Arc::new(AtomicBool::new(false)),
                 nodes: Arc::new(AtomicU64::new(0)),
                 searched_depths: Arc::new([ATOMIC_0U16; MAX_PLY + 1]),
+                vote_slots: Arc::new([EMPTY_VOTE; MAX_THREADS as usize]),
+                num_threads: Arc::new(AtomicUsize::new(1)),
             },
         }
     }
@@ -127,6 +191,10 @@ impl Engine {
 
         for depth in self.shared.searched_depths.iter() {
             depth.store(0, Ordering::Relaxed);
+        }
+
+        for vote in self.shared.vote_slots.iter() {
+            vote.clear();
         }
     }
 

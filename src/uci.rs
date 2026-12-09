@@ -13,18 +13,18 @@ use crate::{
     board::Board,
     r#const::{MAX_PLY, TB_WIN_IN_MAX_PLY},
     datagen::game_play::{DatagenConfig, run_datagen},
-    engine::{Engine, SharedState},
+    engine::{Engine, SharedState, ThreadVote},
     items::Move,
     network::NETWORK,
     param,
     perft::perft_divide,
-    search::{SearchInfo, SearchLimits},
+    search::SearchLimits,
     syzygy::tbprobe,
     tt::TranspositionTable,
 };
 
 pub const MAX_DEPTH: u16 = MAX_PLY as u16;
-pub const MAX_THREADS: u16 = 1024;
+pub const MAX_THREADS: u16 = 256;
 
 #[macro_export]
 macro_rules! uci_print {
@@ -65,7 +65,7 @@ impl UCI {
     fn options() {
         uci_print!("option name Hash type spin default 16 min 1 max 1048576");
         uci_print!("option name Clear Hash type button");
-        uci_print!("option name Threads type spin default 1 min 1 max 1024");
+        uci_print!("option name Threads type spin default 1 min 1 max {MAX_THREADS}");
         uci_print!("option name SyzygyPath type string default <empty>");
 
         #[cfg(feature = "spsa")]
@@ -247,10 +247,12 @@ impl UCI {
                     all_threads_info.push(handle.join().unwrap());
                 }
 
-                let result_idx = best_thread_result(&all_threads_info);
+                let result_idx =
+                    best_thread_result(&base_engine.shared.vote_slots[..num_threads as usize]);
                 let mut best = all_threads_info[result_idx].clone();
 
                 best.tb_hits = all_threads_info.iter().map(|i| i.tb_hits).sum();
+                best.stats.nodes = base_engine.shared.nodes.load(Ordering::Relaxed) as usize;
                 if result_idx != 0 {
                     best.print();
                 }
@@ -364,6 +366,8 @@ impl UCI {
                     abort: Arc::clone(&engine.shared.abort),
                     nodes: Arc::clone(&engine.shared.nodes),
                     searched_depths: Arc::clone(&engine.shared.searched_depths),
+                    vote_slots: Arc::clone(&engine.shared.vote_slots),
+                    num_threads: Arc::clone(&engine.shared.num_threads),
                 };
 
                 engine.shared.tt.info();
@@ -384,7 +388,14 @@ impl UCI {
                         return;
                     }
                 }
-                .clamp(1, 1024);
+                .clamp(1, MAX_THREADS);
+
+                self.engine
+                    .lock()
+                    .unwrap()
+                    .shared
+                    .num_threads
+                    .store(self.num_threads as usize, Ordering::Relaxed);
             }
 
             //// Option: SyzygyPath
@@ -543,23 +554,32 @@ impl UCI {
     }
 }
 
-fn best_thread_result(infos: &[SearchInfo]) -> usize {
-    if infos.len() <= 1 {
+pub fn best_thread_result(votes: &[ThreadVote]) -> usize {
+    if votes.len() <= 1 {
         return 0;
     }
 
-    let done = |i: &SearchInfo| i.depth > 0;
+    // Acquiring all the votes before proceeding so that racing scores doesn't
+    // skew the results
+    let mut unpacked = [(Move::NULL, 0i16, 0u16); MAX_THREADS as usize];
+    let n = votes.len().min(MAX_THREADS as usize);
+    for i in 0..n {
+        unpacked[i] = votes[i].unpack();
+    }
+    let entries = &unpacked[..n];
+
+    let done = |&(mv, _, depth): &(Move, i16, u16)| depth > 0 && mv != Move::NULL;
     let is_win = |s: i16| s >= TB_WIN_IN_MAX_PLY;
     let is_loss = |s: i16| s <= -TB_WIN_IN_MAX_PLY;
 
     // Proven win (forced mate or Syzygy TB win) picks the highest score
     // ordered as shortest mate > root DTZ win > shallowest WDL win.
-    // Ties are handled by chosing the lowest index
+    // Ties are handled by choosing the lowest index.
     let mut best_win: Option<(usize, i16)> = None;
-    for (idx, info) in infos.iter().enumerate() {
-        if done(info) && is_win(info.score) && best_win.is_none_or(|(_, score)| info.score > score)
-        {
-            best_win = Some((idx, info.score));
+    for (idx, entry) in entries.iter().enumerate() {
+        let (_, score, _) = *entry;
+        if done(entry) && is_win(score) && best_win.is_none_or(|(_, best_s)| score > best_s) {
+            best_win = Some((idx, score));
         }
     }
 
@@ -568,39 +588,37 @@ fn best_thread_result(infos: &[SearchInfo]) -> usize {
     }
 
     // Computing voting floor.
-    // floor ignores the proven loss (mated scores and TB losses)
-    // If all scores are loss, it picks the lowest score among them
-    let Some(floor) = infos
+    // Floor ignores proven losses (mated scores and TB losses).
+    // If all scores are losses, pick the lowest score among them.
+    let Some(floor) = entries
         .iter()
-        .filter(|i| done(i) && !is_loss(i.score))
-        .map(|i| i.score)
+        .filter(|e| done(e) && !is_loss(e.1))
+        .map(|e| e.1)
         .min()
-        .or_else(|| infos.iter().filter(|i| done(i)).map(|i| i.score).min())
+        .or_else(|| entries.iter().filter(|e| done(e)).map(|e| e.1).min())
     else {
         return 0;
     };
     let floor = floor as i64;
 
-    // weight of the score is clamped with the floor, while a THREAD_VOTING_OFFSET is added
-    // in the calc so that the actual floor score doesn't get ignored (zeroed out)
-    let weight = |i: &SearchInfo| {
-        ((i.score as i64).max(floor) - floor + param!(THREAD_VOTING_OFFSET) as i64) * i.depth as i64
+    let weight = |score: i16, depth: u16| -> i64 {
+        ((score as i64).max(floor) - floor + param!(THREAD_VOTING_OFFSET) as i64) * depth as i64
     };
 
-    let vote =
-        |m| -> i64 { infos.iter().filter(|i| done(i) && i.best_move == m).map(weight).sum() };
+    let vote = |m: Move| -> i64 {
+        entries.iter().filter(|e| done(e) && e.0 == m).map(|e| weight(e.1, e.2)).sum()
+    };
 
-    // Choosing the best idx by considering cumulative move vote (O(N) pass per move),
-    // depth of the search, has ponder moves in pv, and then individual thread weight
-    // with the above calc. Ties choose the lowest index
+    // Choosing best_idx by cumulative move vote, search depth, and individual thread weight.
+    // Ties choose the lowest index.
     let mut best_idx = 0;
-    let mut best_key: Option<(i64, u16, bool, i64)> = None;
-    for (idx, info) in infos.iter().enumerate() {
-        if !done(info) {
+    let mut best_key: Option<(i64, u16, i64)> = None;
+    for (idx, entry) in entries.iter().enumerate() {
+        if !done(entry) {
             continue;
         }
-
-        let key = (vote(info.best_move), info.depth, info.pv.len() >= 2, weight(info));
+        let (mv, score, depth) = *entry;
+        let key = (vote(mv), depth, weight(score, depth));
 
         if best_key.is_none_or(|k| key > k) {
             best_key = Some(key);
