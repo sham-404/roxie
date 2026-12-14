@@ -11,12 +11,11 @@ use std::{
 
 use crate::{
     board::Board,
-    r#const::{MAX_PLY, TB_WIN_IN_MAX_PLY},
+    r#const::MAX_PLY,
     datagen::game_play::{DatagenConfig, run_datagen},
-    engine::{Engine, SharedState, ThreadVote},
+    engine::{Engine, SharedState},
     items::Move,
     network::NETWORK,
-    param,
     perft::perft_divide,
     search::SearchLimits,
     syzygy::tbprobe,
@@ -176,7 +175,6 @@ impl UCI {
 
         let thread_engine = Arc::clone(&self.engine);
         let thread_helper_engines = Arc::clone(&self.helpers);
-        let num_threads = self.num_threads;
 
         self.search_handle = Some(thread::spawn(move || {
             // root engine, handles time and actual search (idx = 0)
@@ -191,14 +189,11 @@ impl UCI {
             base_engine.prepare_for_go();
 
             let data = thread::scope(|s| {
-                let mut helper_handles =
-                    Vec::with_capacity((num_threads.min(MAX_THREADS) as usize) - 1);
-
                 // worker threads (idx = 1..num_threads)
                 for helper_engine in helper_engines.iter_mut() {
                     helper_engine.inherit_game(&base_engine);
 
-                    helper_handles.push(s.spawn(move || helper_engine.search_ids(&limits, |_| {})))
+                    s.spawn(move || helper_engine.search_ids(&limits, |_| {}));
                 }
 
                 // main engine search (idx = 0)
@@ -208,24 +203,7 @@ impl UCI {
 
                 base_engine.shared.abort.store(true, Ordering::Release);
 
-                let mut all_threads_info =
-                    Vec::with_capacity(num_threads.min(MAX_THREADS) as usize);
-                all_threads_info.push(main_info);
-
-                for handle in helper_handles {
-                    all_threads_info.push(handle.join().unwrap());
-                }
-
-                let result_idx =
-                    best_thread_result(&base_engine.shared.vote_slots[..num_threads as usize]);
-                let mut best = all_threads_info[result_idx].clone();
-
-                best.tb_hits = all_threads_info.iter().map(|i| i.tb_hits).sum();
-                if result_idx != 0 {
-                    best.print();
-                }
-
-                best
+                main_info
             });
 
             uci_print!("bestmove {}", data.best_move.to_coord());
@@ -329,8 +307,6 @@ impl UCI {
                     tt: Arc::new(TranspositionTable::new(val)),
                     abort: Arc::clone(&engine.shared.abort),
                     nodes: Arc::clone(&engine.shared.nodes),
-                    searched_depths: Arc::clone(&engine.shared.searched_depths),
-                    vote_slots: Arc::clone(&engine.shared.vote_slots),
                     num_threads: Arc::clone(&engine.shared.num_threads),
                 };
 
@@ -516,83 +492,6 @@ impl UCI {
             let _ = handle.join();
         }
     }
-}
-
-pub fn best_thread_result(votes: &[ThreadVote]) -> usize {
-    if votes.len() <= 1 {
-        return 0;
-    }
-
-    // Acquiring all the votes before proceeding so that racing scores doesn't
-    // skew the results
-    let mut unpacked = [(Move::NULL, 0i16, 0u16); MAX_THREADS as usize];
-    let n = votes.len().min(MAX_THREADS as usize);
-    for i in 0..n {
-        unpacked[i] = votes[i].unpack();
-    }
-    let entries = &unpacked[..n];
-
-    let done = |&(mv, _, depth): &(Move, i16, u16)| depth > 0 && mv != Move::NULL;
-    let is_win = |s: i16| s >= TB_WIN_IN_MAX_PLY;
-    let is_loss = |s: i16| s <= -TB_WIN_IN_MAX_PLY;
-
-    // Proven win (forced mate or Syzygy TB win) picks the highest score
-    // ordered as shortest mate > root DTZ win > shallowest WDL win.
-    // Ties are handled by choosing the lowest index.
-    let mut best_win: Option<(usize, i16)> = None;
-    for (idx, entry) in entries.iter().enumerate() {
-        let (_, score, _) = *entry;
-        if done(entry) && is_win(score) && best_win.is_none_or(|(_, best_s)| score > best_s) {
-            best_win = Some((idx, score));
-        }
-    }
-
-    if let Some((idx, _)) = best_win {
-        return idx;
-    }
-
-    // Exclude proven losses whenever at least one non-loss move exists,
-    // and drop stale depth-skipped votes > 3 plies behind the deepest candidate.
-    let has_non_loss = entries.iter().any(|e| done(e) && !is_loss(e.1));
-    let candidate = |e: &(Move, i16, u16)| done(e) && (!has_non_loss || !is_loss(e.1));
-    let max_depth = entries.iter().filter(|e| candidate(e)).map(|e| e.2).max().unwrap_or(0);
-    let valid = |e: &(Move, i16, u16)| candidate(e) && e.2 + 3 >= max_depth;
-
-    // Computing voting floor.
-    // Floor ignores proven losses (mated scores and TB losses).
-    // If all scores are losses, pick the lowest score among them.
-    let Some(floor) = entries.iter().filter(|e| valid(e)).map(|e| e.1).min() else {
-        return 0;
-    };
-
-    let floor = floor as i64;
-
-    let weight = |score: i16, depth: u16| -> i64 {
-        ((score as i64).max(floor) - floor + param!(THREAD_VOTING_OFFSET) as i64) * depth as i64
-    };
-
-    let vote = |m: Move| -> i64 {
-        entries.iter().filter(|e| valid(e) && e.0 == m).map(|e| weight(e.1, e.2)).sum()
-    };
-
-    // Choosing best_idx by cumulative move vote, search depth, and individual thread weight.
-    // Ties choose the lowest index.
-    let mut best_idx = 0;
-    let mut best_key: Option<(i64, u16, i64)> = None;
-    for (idx, entry) in entries.iter().enumerate() {
-        if !valid(entry) {
-            continue;
-        }
-        let (mv, score, depth) = *entry;
-        let key = (vote(mv), depth, weight(score, depth));
-
-        if best_key.is_none_or(|k| key > k) {
-            best_key = Some(key);
-            best_idx = idx;
-        }
-    }
-
-    best_idx
 }
 
 impl Default for UCI {
