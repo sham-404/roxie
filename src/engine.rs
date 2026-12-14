@@ -1,6 +1,5 @@
 use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering},
+    Arc, atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering},
 };
 
 use crate::{

@@ -43,8 +43,6 @@ pub struct UCI {
     search_handle: Option<JoinHandle<()>>,
 
     num_threads: u16,
-    debug: bool,
-    stats: bool,
 }
 
 impl UCI {
@@ -57,8 +55,6 @@ impl UCI {
             stop_signal,
             search_handle: None,
             num_threads: 1,
-            debug: false,
-            stats: false,
         }
     }
 
@@ -101,17 +97,6 @@ impl UCI {
                         uci_print!("uciok");
                     }
 
-                    "debug" => {
-                        let cmd = words.next();
-                        if cmd == Some("on") {
-                            uci_print!("Executing in debug mode");
-                            self.debug = true;
-                        } else if cmd == Some("off") {
-                            uci_print!("Executing in normal mode");
-                            self.debug = false;
-                        }
-                    }
-
                     "d" => {
                         let engine = self.engine.lock().unwrap();
                         engine.board.print();
@@ -131,17 +116,6 @@ impl UCI {
                         let eval =
                             NETWORK.get().unwrap().evaluate(&self.engine.lock().unwrap().board);
                         uci_print!("Raw Evaluation Score: {} cp", eval);
-                    }
-
-                    "stats" => {
-                        let cmd = words.next();
-                        if cmd == Some("on") {
-                            uci_print!("Turning on stats");
-                            self.stats = true;
-                        } else if cmd == Some("off") {
-                            uci_print!("Turning off stats");
-                            self.stats = false;
-                        }
                     }
 
                     "isready" => {
@@ -202,8 +176,6 @@ impl UCI {
 
         let thread_engine = Arc::clone(&self.engine);
         let thread_helper_engines = Arc::clone(&self.helpers);
-        let debug = self.debug;
-        let stats = self.stats;
         let num_threads = self.num_threads;
 
         self.search_handle = Some(thread::spawn(move || {
@@ -232,9 +204,6 @@ impl UCI {
                 // main engine search (idx = 0)
                 let main_info = base_engine.search_ids(&limits, |info| {
                     info.print();
-                    if debug {
-                        info.stats.describe();
-                    }
                 });
 
                 base_engine.shared.abort.store(true, Ordering::Release);
@@ -252,17 +221,12 @@ impl UCI {
                 let mut best = all_threads_info[result_idx].clone();
 
                 best.tb_hits = all_threads_info.iter().map(|i| i.tb_hits).sum();
-                best.stats.nodes = base_engine.shared.nodes.load(Ordering::Relaxed) as usize;
                 if result_idx != 0 {
                     best.print();
                 }
 
                 best
             });
-
-            if stats {
-                data.stats.print_stats();
-            }
 
             uci_print!("bestmove {}", data.best_move.to_coord());
         }));
@@ -587,18 +551,20 @@ pub fn best_thread_result(votes: &[ThreadVote]) -> usize {
         return idx;
     }
 
+    // Exclude proven losses whenever at least one non-loss move exists,
+    // and drop stale depth-skipped votes > 3 plies behind the deepest candidate.
+    let has_non_loss = entries.iter().any(|e| done(e) && !is_loss(e.1));
+    let candidate = |e: &(Move, i16, u16)| done(e) && (!has_non_loss || !is_loss(e.1));
+    let max_depth = entries.iter().filter(|e| candidate(e)).map(|e| e.2).max().unwrap_or(0);
+    let valid = |e: &(Move, i16, u16)| candidate(e) && e.2 + 3 >= max_depth;
+
     // Computing voting floor.
     // Floor ignores proven losses (mated scores and TB losses).
     // If all scores are losses, pick the lowest score among them.
-    let Some(floor) = entries
-        .iter()
-        .filter(|e| done(e) && !is_loss(e.1))
-        .map(|e| e.1)
-        .min()
-        .or_else(|| entries.iter().filter(|e| done(e)).map(|e| e.1).min())
-    else {
+    let Some(floor) = entries.iter().filter(|e| valid(e)).map(|e| e.1).min() else {
         return 0;
     };
+
     let floor = floor as i64;
 
     let weight = |score: i16, depth: u16| -> i64 {
@@ -606,7 +572,7 @@ pub fn best_thread_result(votes: &[ThreadVote]) -> usize {
     };
 
     let vote = |m: Move| -> i64 {
-        entries.iter().filter(|e| done(e) && e.0 == m).map(|e| weight(e.1, e.2)).sum()
+        entries.iter().filter(|e| valid(e) && e.0 == m).map(|e| weight(e.1, e.2)).sum()
     };
 
     // Choosing best_idx by cumulative move vote, search depth, and individual thread weight.
@@ -614,7 +580,7 @@ pub fn best_thread_result(votes: &[ThreadVote]) -> usize {
     let mut best_idx = 0;
     let mut best_key: Option<(i64, u16, i64)> = None;
     for (idx, entry) in entries.iter().enumerate() {
-        if !done(entry) {
+        if !valid(entry) {
             continue;
         }
         let (mv, score, depth) = *entry;

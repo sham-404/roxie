@@ -14,7 +14,7 @@ use crate::{
         tbprobe::{self, TbRootMoves},
     },
     tt::{TTEntry, TTFlag},
-    uci::{GoControl, MAX_DEPTH, best_thread_result},
+    uci::{GoControl, MAX_DEPTH},
     uci_print,
 };
 
@@ -156,7 +156,6 @@ impl Engine {
         'ids_loop: for d in 1..=limits.depth.unwrap_or(MAX_DEPTH) {
             let mut best_move: Move;
             let mut best_score: i16;
-            let last_iteration_nodes_at_start = self.shared.nodes.load(Ordering::Relaxed);
             info.nodes += 1;
 
             // Aspiration window setup
@@ -166,6 +165,7 @@ impl Engine {
                 param!(ASP_DELTA_2),
                 param!(ASP_DELTA_3),
             ];
+
 
             // Helper engine checks if the current depth is assigned for skipping, and
             // skips it if any other threads have searched it completely
@@ -200,9 +200,7 @@ impl Engine {
                 best_score = -INF;
 
                 let mut tt_move = Move::NULL;
-                info.stats.tt_probes += 1;
                 if let Some(entry) = self.shared.tt.probe(self.board.get_hash()) {
-                    info.stats.tt_hits += 1;
                     tt_move = entry.best_move();
                 }
 
@@ -369,6 +367,7 @@ impl Engine {
 
             if best_move == Move::NULL {
                 info.score = if self.board.in_check() { -MATE } else { 0 };
+                info.total_nodes = self.shared.nodes.load(Ordering::Relaxed) + (info.nodes & 2047);
                 on_iteration(&info);
                 break 'ids_loop;
             }
@@ -389,13 +388,9 @@ impl Engine {
             info.best_move = best_move;
             info.pv = self.gen_pv();
 
-            let last_iteration_nodes_at_end = self.shared.nodes.load(Ordering::Relaxed);
-
-            info.stats.nodes_by_depth[d as usize] =
-                (last_iteration_nodes_at_end - last_iteration_nodes_at_start) as usize;
             // total nodes of global count + unbatched nodes of current node (thread 0, as
             // that nodes data only is used for printing and stuff)
-            info.stats.nodes = (last_iteration_nodes_at_end + (info.nodes & 2047)) as usize;
+            info.total_nodes = self.shared.nodes.load(Ordering::Relaxed) + (info.nodes & 2047);
 
             self.shared.searched_depths[d as usize].fetch_add(1, Ordering::Relaxed);
             self.shared.vote_slots[self.thread_id as usize].store(best_move, best_score, d);
@@ -406,23 +401,7 @@ impl Engine {
 
             //// dynamic time management (DTM)
             if self.thread_id == 0 && cur_soft_time.is_some() {
-                let num_threads = self.shared.num_threads.load(Ordering::Relaxed);
                 let mut time_factor = 1.0;
-
-                let (best_move, best_score) = if num_threads > 1 {
-                    let best_idx = best_thread_result(&self.shared.vote_slots[..num_threads]);
-                    let (mv, score, depth) = self.shared.vote_slots[best_idx].unpack();
-                    if depth > 0 && mv != Move::NULL {
-                        if mv != best_move {
-                            best_mv_nodes = 0;
-                        }
-                        (mv, score)
-                    } else {
-                        (best_move, best_score)
-                    }
-                } else {
-                    (best_move, best_score)
-                };
 
                 // Ensuring best move is stable in the first place
                 let best_mv_is_stable = best_move == best_mv_prev_depth;
@@ -479,6 +458,8 @@ impl Engine {
             }
         }
 
+        last_complete_info.total_nodes =
+            self.shared.nodes.load(Ordering::Relaxed) + (info.nodes & 2047);
         last_complete_info
     }
 
@@ -549,11 +530,7 @@ impl Engine {
         let mut tt_score = 0;
         let mut tt_flag = TTFlag::Exact;
 
-        info.stats.tt_probes += 1;
-
         if let Some(entry) = self.shared.tt.probe(key) {
-            info.stats.tt_hits += 1;
-
             tt_move = entry.best_move();
             tt_depth = entry.depth();
             tt_flag = entry.flag();
@@ -571,7 +548,6 @@ impl Engine {
             if entry.depth() >= depth && excluded_move == Move::NULL {
                 match entry.flag() {
                     TTFlag::Exact => {
-                        info.stats.tt_exact_cutoffs += 1;
                         return tt_score;
                     }
                     TTFlag::LowerBound => alpha = alpha.max(tt_score),
@@ -579,7 +555,6 @@ impl Engine {
                 }
 
                 if alpha >= beta {
-                    info.stats.tt_bound_cutoffs += 1;
                     return tt_score;
                 }
             }
@@ -685,8 +660,6 @@ impl Engine {
         // If we don't have a tt move, try to search a lower depth search and hope it
         // probes a tt move
         if depth >= param!(IID_MIN_DEPTH) && tt_move == Move::NULL && excluded_move == Move::NULL {
-            info.stats.iid_attempts += 1;
-
             let iid_depth = depth - param!(IID_REDUCTION);
 
             self.negamax(
@@ -712,7 +685,6 @@ impl Engine {
 
             // probing tt, as we might have a move there now
             if let Some(entry) = self.shared.tt.probe(key) {
-                info.stats.iid_success += 1;
                 tt_move = entry.best_move();
             }
         }
@@ -784,13 +756,10 @@ impl Engine {
             && beta.abs() < MATE_IN_MAX_PLY
             && excluded_move == Move::NULL
         {
-            info.stats.rfp_attempts += 1;
-
             let margin = depth as i16
                 * (param!(RFP_MARGIN_BASE) - if is_improving { param!(RFP_MARGIN_IMP) } else { 0 });
 
             if static_eval - margin >= beta {
-                info.stats.rfp_cutoffs += 1;
                 return static_eval; // Immediate static beta cutoff
             }
         }
@@ -805,8 +774,6 @@ impl Engine {
             // If our static eval is so bad that even adding the margin doesn't hit alpha,
             // we assume no quiet move will save us.
             if static_eval + razor_margin <= alpha {
-                info.stats.razoring_attempts += 1;
-
                 let q_score = self.quiescence(
                     SearchParams {
                         depth: 0,
@@ -830,7 +797,6 @@ impl Engine {
 
                 // if qsearch also fails to hit alpha, we can safely prune this branch
                 if q_score <= alpha {
-                    info.stats.razoring_cutoffs += 1;
                     return q_score;
                 }
             }
@@ -906,7 +872,6 @@ impl Engine {
                 let moved_piece = self.board.piece_on(mv.from());
                 let undo = self.make_mv(&mv);
 
-                info.stats.probcut_attempts += 1;
                 self.update_nnue(&mv, &undo, ply as usize);
 
                 let pc_score = -self.negamax(
@@ -937,8 +902,6 @@ impl Engine {
                 }
 
                 if pc_score >= pc_beta {
-                    info.stats.probcut_cutoffs += 1;
-
                     // Guard against fake mates from shallow searches
                     let safe_score = if pc_score >= MATE_IN_MAX_PLY { pc_beta } else { pc_score };
 
@@ -1060,10 +1023,7 @@ impl Engine {
                 }
 
                 if is_non_pv && depth <= param!(LMP_MAX_DEPTH) && !in_check {
-                    info.stats.lmp_attempts += 1;
-
                     if quiet_searched >= lmp_threshold {
-                        info.stats.lmp_prunes += 1;
                         picker.skip_quiets();
                         continue;
                     }
@@ -1085,13 +1045,11 @@ impl Engine {
                     && !flag.is_promo()
                     && !self.board.gives_check(mv)
                 {
-                    info.stats.see_prune_attempts += 1;
                     let margin = depth as i32
                         * (param!(SEE_MARGIN_BASE)
                             - if is_improving { param!(SEE_MARGIN_IMP) } else { 0 });
 
                     if self.board.see(&mv) < -margin {
-                        info.stats.see_prunes_happened += 1;
                         continue;
                     }
                 }
@@ -1112,10 +1070,7 @@ impl Engine {
                     // We must verify the move doesn't give a check before skipping it
                     // for safeplay
 
-                    info.stats.futility_attempts += 1;
-
                     if !self.board.gives_check(mv) {
-                        info.stats.futility_prunes += 1;
                         continue;
                     }
                 }
@@ -1200,9 +1155,6 @@ impl Engine {
 
             // pruning (beta cutoff)
             if eval >= beta {
-                info.stats.beta_cutoffs += 1;
-                info.stats.cutoffs_by_idx[mv_idx] += 1;
-
                 fail_high = true;
 
                 let bonus = ((depth as i32 * depth as i32) * param!(HIST_BONUS_QUAD_FACTOR))
@@ -1390,8 +1342,6 @@ impl Engine {
             && !in_check
             && !in_nmp_endgame
         {
-            info.stats.nmp_attemps += 1;
-
             let mut r = param!(NMP_REDUCE_BASE) + depth / param!(NMP_REDUCE_DIV);
             if !is_improving {
                 r = r.saturating_sub(param!(NMP_NON_IMP_BONUS));
@@ -1431,7 +1381,6 @@ impl Engine {
             }
 
             if score >= beta {
-                info.stats.nmp_cutoffs += 1;
                 // Not returning mate scores from NMP as it can lead to false mates
                 return Some(if score >= MATE_IN_MAX_PLY { beta } else { score });
             }
@@ -1512,8 +1461,6 @@ impl Engine {
 
         // Late move reduction //
         let reduction = if can_reduce {
-            info.stats.lmr_attempts += 1;
-
             // Safely fetch base reduction from table
             let table_depth = (depth as usize).min(MAX_PLY - 1);
             let table_idx = mv_idx.min(MAX_MOVES - 1);
@@ -1587,8 +1534,6 @@ impl Engine {
 
         // re-search if fail high
         if reduction > 0 && eval > alpha {
-            info.stats.lmr_research += 1;
-
             eval = -self.negamax(
                 SearchParams {
                     depth: depth - 1 + extension,
@@ -1674,7 +1619,6 @@ impl Engine {
         }
 
         info.nodes += 1;
-        info.stats.q_nodes += 1;
         info.seldepth = info.seldepth.max(ply as u16);
 
         // Mate Distance Pruning //
@@ -1701,9 +1645,7 @@ impl Engine {
         let mut tt_score = None;
         let mut tt_flag = None;
 
-        info.stats.tt_probes += 1;
         if let Some(entry) = self.shared.tt.probe(self.board.get_hash()) {
-            info.stats.tt_hits += 1;
             tt_move = entry.best_move();
 
             let mut score = entry.score();
@@ -1720,7 +1662,6 @@ impl Engine {
 
             match entry.flag() {
                 TTFlag::Exact => {
-                    info.stats.tt_exact_cutoffs += 1;
                     return score;
                 }
                 TTFlag::LowerBound => alpha = alpha.max(score),
@@ -1728,7 +1669,6 @@ impl Engine {
             }
 
             if alpha >= beta {
-                info.stats.tt_bound_cutoffs += 1;
                 return score;
             }
         }
@@ -1838,7 +1778,6 @@ impl Engine {
 
             let moved_piece = self.board.piece_on(mv.from());
             let undo = self.make_mv(&mv);
-            let mv_idx = mv_searched;
             mv_searched += 1;
 
             self.update_nnue(&mv, &undo, ply as usize);
@@ -1875,9 +1814,6 @@ impl Engine {
 
             // beta cutoff
             if score >= beta {
-                info.stats.q_beta_cutoffs += 1;
-                info.stats.q_cutoffs_by_idx[mv_idx] += 1;
-
                 self.q_tt_store(TTFlag::LowerBound, score, mv, ply);
                 return score;
             }
@@ -2006,542 +1942,6 @@ struct SearchParams {
     excluded_move: Move,
 }
 
-#[derive(Clone, Copy)]
-pub struct SearchStats {
-    pub nodes: usize,
-    pub q_nodes: usize,
-
-    // +1 is necessary, as depth is usually calculated from 1, so we
-    // have to include the MAX_DEPTH idx as well
-    pub nodes_by_depth: [usize; MAX_DEPTH as usize + 1],
-
-    pub nmp_attemps: usize,
-    pub nmp_cutoffs: usize,
-
-    pub lmr_attempts: usize,
-    pub lmr_research: usize,
-
-    pub lmp_attempts: usize,
-    pub lmp_prunes: usize,
-
-    pub see_prune_attempts: usize,
-    pub see_prunes_happened: usize,
-
-    pub _history_prune_attempts: usize,
-    pub _history_pruned: usize,
-
-    pub rfp_attempts: usize,
-    pub rfp_cutoffs: usize,
-
-    pub razoring_attempts: usize,
-    pub razoring_cutoffs: usize,
-
-    pub probcut_attempts: usize,
-    pub probcut_cutoffs: usize,
-
-    pub iid_attempts: usize,
-    pub iid_success: usize,
-
-    pub futility_attempts: usize,
-    pub futility_prunes: usize,
-
-    pub tt_probes: usize,
-    pub tt_hits: usize,
-    pub tt_exact_cutoffs: usize,
-    pub tt_bound_cutoffs: usize,
-
-    pub beta_cutoffs: usize,
-    pub q_beta_cutoffs: usize,
-
-    pub cutoffs_by_idx: [usize; MAX_MOVES],
-    pub q_cutoffs_by_idx: [usize; MAX_MOVES],
-}
-
-impl SearchStats {
-    pub fn new() -> SearchStats {
-        Self {
-            nodes: 0,
-            q_nodes: 0,
-            nodes_by_depth: [0; MAX_DEPTH as usize + 1],
-
-            nmp_attemps: 0,
-            nmp_cutoffs: 0,
-            lmr_attempts: 0,
-            lmr_research: 0,
-            lmp_attempts: 0,
-            lmp_prunes: 0,
-            see_prune_attempts: 0,
-            see_prunes_happened: 0,
-            _history_prune_attempts: 0,
-            _history_pruned: 0,
-            rfp_attempts: 0,
-            rfp_cutoffs: 0,
-            razoring_attempts: 0,
-            razoring_cutoffs: 0,
-            probcut_attempts: 0,
-            probcut_cutoffs: 0,
-            iid_attempts: 0,
-            iid_success: 0,
-            futility_attempts: 0,
-            futility_prunes: 0,
-            tt_probes: 0,
-            tt_hits: 0,
-            tt_exact_cutoffs: 0,
-            tt_bound_cutoffs: 0,
-            beta_cutoffs: 0,
-            q_beta_cutoffs: 0,
-            cutoffs_by_idx: [0; MAX_MOVES],
-            q_cutoffs_by_idx: [0; MAX_MOVES],
-        }
-    }
-
-    #[inline]
-    fn pct(num: usize, denom: usize) -> f64 {
-        if denom == 0 { 0.0 } else { num as f64 * 100.0 / denom as f64 }
-    }
-
-    #[inline]
-    fn ratio(num: usize, denom: usize) -> f64 {
-        if denom == 0 { 0.0 } else { num as f64 / denom as f64 }
-    }
-
-    pub fn print_stats(&self) {
-        println!();
-        println!("╔══════════════════════════════════════════════════════════════╗");
-        println!("║                     ROXIE SEARCH STATS                       ║");
-        println!("╚══════════════════════════════════════════════════════════════╝");
-
-        // ------------------------------------------------------------
-        // BASIC SEARCH
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Search ─────────────────────────────────────────────────────");
-
-        let total_nodes = self.nodes;
-        let q_nodes = self.q_nodes;
-        let main_nodes = total_nodes.saturating_sub(q_nodes);
-
-        println!("Main search nodes:      {}", main_nodes);
-        println!("QSearch nodes:          {}", q_nodes);
-        println!("Total nodes:            {}", total_nodes);
-
-        println!("QSearch / main:         {:.2}%", Self::pct(q_nodes, main_nodes));
-
-        println!("QSearch / total:        {:.2}%", Self::pct(q_nodes, total_nodes));
-
-        println!("Main / total:           {:.2}%", Self::pct(main_nodes, total_nodes));
-
-        // ------------------------------------------------------------
-        // BETA CUToffs
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Cutoffs ────────────────────────────────────────────────────");
-
-        println!("Main beta cutoffs:      {}", self.beta_cutoffs);
-
-        println!("QSearch beta cutoffs:   {}", self.q_beta_cutoffs);
-
-        println!("All searched cutoffs:   {}", self.beta_cutoffs + self.q_beta_cutoffs);
-
-        // TT cutoffs are deliberately kept separate.
-        let tt_cutoffs = self.tt_exact_cutoffs + self.tt_bound_cutoffs;
-
-        println!("TT exact cutoffs:       {}", self.tt_exact_cutoffs);
-
-        println!("TT bound cutoffs:       {}", self.tt_bound_cutoffs);
-
-        println!("TT total cutoffs:       {}", tt_cutoffs);
-
-        println!("TT cutoffs / probes:    {:.3}%", Self::pct(tt_cutoffs, self.tt_probes));
-
-        // ------------------------------------------------------------
-        // MOVE ORDERING
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Move Ordering ──────────────────────────────────────────────");
-
-        println!(
-            "{:<8} {:>12} {:>12} {:>12} {:>12}",
-            "Index", "Main", "Main Cum.", "QSearch", "Q Cum."
-        );
-
-        let mut main_cumulative = 0.0;
-        let mut q_cumulative = 0.0;
-
-        let mut main_weighted_index = 0usize;
-        let mut q_weighted_index = 0usize;
-
-        for idx in 0..MAX_MOVES {
-            let cutoff = self.cutoffs_by_idx[idx];
-            let q_cutoff = self.q_cutoffs_by_idx[idx];
-
-            main_weighted_index += idx * cutoff;
-            q_weighted_index += idx * q_cutoff;
-
-            let distribution = Self::pct(cutoff, self.beta_cutoffs);
-            let q_distribution = Self::pct(q_cutoff, self.q_beta_cutoffs);
-
-            main_cumulative += distribution;
-            q_cumulative += q_distribution;
-
-            if distribution == 0.0 && q_distribution == 0.0 {
-                break;
-            }
-
-            println!(
-                "{:<8} {:>11.3}% {:>11.3}% {:>11.3}% {:>11.3}%",
-                idx, distribution, main_cumulative, q_distribution, q_cumulative
-            );
-        }
-
-        println!();
-
-        println!(
-            "Average main cutoff index: {:.3}",
-            Self::ratio(main_weighted_index, self.beta_cutoffs)
-        );
-
-        println!(
-            "Average qsearch cutoff index: {:.3}",
-            Self::ratio(q_weighted_index, self.q_beta_cutoffs)
-        );
-
-        println!(
-            "Main cutoffs in move 0:    {:.3}%",
-            Self::pct(self.cutoffs_by_idx[0], self.beta_cutoffs)
-        );
-
-        println!(
-            "Main cutoffs in first 2:   {:.3}%",
-            Self::pct(self.cutoffs_by_idx.iter().take(2).sum(), self.beta_cutoffs)
-        );
-
-        println!(
-            "Main cutoffs in first 4:   {:.3}%",
-            Self::pct(self.cutoffs_by_idx.iter().take(4).sum(), self.beta_cutoffs)
-        );
-
-        println!(
-            "Main cutoffs in first 8:   {:.3}%",
-            Self::pct(self.cutoffs_by_idx.iter().take(8).sum(), self.beta_cutoffs)
-        );
-
-        println!(
-            "Q cutoffs in move 0:       {:.3}%",
-            Self::pct(self.q_cutoffs_by_idx[0], self.q_beta_cutoffs)
-        );
-
-        println!(
-            "Q cutoffs in first 2:      {:.3}%",
-            Self::pct(self.q_cutoffs_by_idx.iter().take(2).sum(), self.q_beta_cutoffs)
-        );
-
-        println!(
-            "Q cutoffs in first 4:      {:.3}%",
-            Self::pct(self.q_cutoffs_by_idx.iter().take(4).sum(), self.q_beta_cutoffs)
-        );
-
-        // ------------------------------------------------------------
-        // NULL MOVE PRUNING
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Null Move Pruning ──────────────────────────────────────────");
-
-        println!("Attempts:                 {}", self.nmp_attemps);
-
-        println!("Cutoffs:                  {}", self.nmp_cutoffs);
-
-        println!("Cutoff efficiency:        {:.3}%", Self::pct(self.nmp_cutoffs, self.nmp_attemps));
-
-        // ------------------------------------------------------------
-        // LMR
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Late Move Reductions ───────────────────────────────────────");
-
-        println!("Attempts:                 {}", self.lmr_attempts);
-
-        println!("Re-searches:              {}", self.lmr_research);
-
-        println!(
-            "Re-search rate:           {:.3}%",
-            Self::pct(self.lmr_research, self.lmr_attempts)
-        );
-
-        println!(
-            "Accepted reductions:      {:.3}%",
-            Self::pct(self.lmr_attempts.saturating_sub(self.lmr_research), self.lmr_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // LMP
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Late Move Pruning ──────────────────────────────────────────");
-
-        println!("Attempts:                 {}", self.lmp_attempts);
-
-        println!("Pruned:                   {}", self.lmp_prunes);
-
-        println!("Prune efficiency:         {:.3}%", Self::pct(self.lmp_prunes, self.lmp_attempts));
-
-        println!(
-            "Searched instead:         {:.3}%",
-            Self::pct(self.lmp_attempts.saturating_sub(self.lmp_prunes), self.lmp_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // SEE
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── SEE Pruning ────────────────────────────────────────────────");
-
-        println!("Attempts:                 {}", self.see_prune_attempts);
-
-        println!("Pruned:                   {}", self.see_prunes_happened);
-
-        println!(
-            "Prune efficiency:         {:.3}%",
-            Self::pct(self.see_prunes_happened, self.see_prune_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // RFP
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Reverse Futility Pruning ──────────────────────────────────");
-
-        println!("Attempts:                 {}", self.rfp_attempts);
-
-        println!("Cutoffs:                  {}", self.rfp_cutoffs);
-
-        println!(
-            "Cutoff efficiency:        {:.3}%",
-            Self::pct(self.rfp_cutoffs, self.rfp_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // Razoring
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Razoring ──────────────────────────────────");
-
-        println!("Attempts:                 {}", self.razoring_attempts);
-
-        println!("Cutoffs:                  {}", self.razoring_cutoffs);
-
-        println!(
-            "Cutoff efficiency:        {:.3}%",
-            Self::pct(self.razoring_cutoffs, self.razoring_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // PROBCUT
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── ProbCut ────────────────────────────────────────────────────");
-
-        println!("Attempts:                 {}", self.probcut_attempts);
-
-        println!("Cutoffs:                  {}", self.probcut_cutoffs);
-
-        println!(
-            "Cutoff efficiency:        {:.3}%",
-            Self::pct(self.probcut_cutoffs, self.probcut_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // IID
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Internal Iterative Deepening ───────────────────────────────");
-
-        println!("Attempts:                 {}", self.iid_attempts);
-
-        println!("Successes:                {}", self.iid_success);
-
-        println!(
-            "Success rate:             {:.3}%",
-            Self::pct(self.iid_success, self.iid_attempts)
-        );
-
-        // ------------------------------------------------------------
-        // FUTILITY
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Futility Pruning ───────────────────────────────────────────");
-
-        println!("Attempts:                 {}", self.futility_attempts);
-
-        println!("Pruned:                   {}", self.futility_prunes);
-
-        println!(
-            "Prune efficiency:         {:.3}%",
-            Self::pct(self.futility_prunes, self.futility_attempts)
-        );
-
-        println!(
-            "Searched instead:         {:.3}%",
-            Self::pct(
-                self.futility_attempts.saturating_sub(self.futility_prunes),
-                self.futility_attempts
-            )
-        );
-
-        // ------------------------------------------------------------
-        // TRANSPOSITION TABLE
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Transposition Table ────────────────────────────────────────");
-
-        println!("Probes:                   {}", self.tt_probes);
-
-        println!("Hits:                     {}", self.tt_hits);
-
-        println!("Hit rate:                 {:.3}%", Self::pct(self.tt_hits, self.tt_probes));
-
-        println!("Exact cutoffs:            {}", self.tt_exact_cutoffs);
-
-        println!("Bound cutoffs:            {}", self.tt_bound_cutoffs);
-
-        println!("Total cutoffs:            {}", tt_cutoffs);
-
-        println!(
-            "Exact / hits:             {:.3}%",
-            Self::pct(self.tt_exact_cutoffs, self.tt_hits)
-        );
-
-        println!(
-            "Bound / hits:             {:.3}%",
-            Self::pct(self.tt_bound_cutoffs, self.tt_hits)
-        );
-
-        // ------------------------------------------------------------
-        // EBF
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Effective Branching Factor ─────────────────────────────────");
-
-        let mut ebf_sum = 0.0;
-        let mut ebf_count = 0;
-
-        for depth in 1..MAX_PLY + 1 {
-            let prev = self.nodes_by_depth[depth - 1];
-            let current = self.nodes_by_depth[depth];
-
-            if prev == 0 || current == 0 {
-                continue;
-            }
-
-            let ebf = current as f64 / prev as f64;
-
-            println!("Depth {:>2} -> {:>2}:       {:.3}", depth - 1, depth, ebf);
-
-            ebf_sum += ebf;
-            ebf_count += 1;
-        }
-
-        if ebf_count > 0 {
-            println!("Average EBF:              {:.3}", ebf_sum / ebf_count as f64);
-        } else {
-            println!("EBF unavailable: node/depth data not recorded");
-        }
-
-        // ------------------------------------------------------------
-        // SUMMARY
-        // ------------------------------------------------------------
-
-        println!();
-        println!("── Search Summary ─────────────────────────────────────────────");
-
-        println!(
-            "Pruning attempts:         {}",
-            self.nmp_attemps
-                + self.lmp_attempts
-                + self.see_prune_attempts
-                + self.rfp_attempts
-                + self.probcut_attempts
-                + self.futility_attempts
-        );
-
-        println!(
-            "Successful prunes:        {}",
-            self.nmp_cutoffs
-                + self.lmp_prunes
-                + self.see_prunes_happened
-                + self.rfp_cutoffs
-                + self.probcut_cutoffs
-                + self.futility_prunes
-        );
-
-        println!("Total TT cutoffs:         {}", tt_cutoffs);
-
-        println!("Total beta cutoffs:       {}", self.beta_cutoffs);
-
-        println!("Total qsearch cutoffs:    {}", self.q_beta_cutoffs);
-
-        println!();
-        println!("════════════════════════════════════════════════════════════════");
-    }
-
-    pub fn describe(&self) {
-        println!("q nodes: {}", self.q_nodes);
-
-        println!("NMP attempted: {}", self.nmp_attemps);
-        println!("NMP cutoffs: {}", self.nmp_cutoffs);
-
-        println!("LMR attempted: {}", self.lmr_attempts);
-        println!("LMR researched: {}", self.lmr_research);
-
-        println!("LMP attempted: {}", self.lmp_attempts);
-        println!("LMP pruned: {}", self.lmp_prunes);
-
-        println!("IID attempted: {}", self.iid_attempts);
-        println!("IID succeeded: {}", self.iid_success);
-
-        println!("SEE attempted: {}", self.see_prune_attempts);
-        println!("SEE pruned: {}", self.see_prunes_happened);
-
-        println!("RFP attempted: {}", self.rfp_attempts);
-        println!("RFP cutoffs: {}", self.rfp_cutoffs);
-
-        println!("Razoring attempted: {}", self.razoring_attempts);
-        println!("Razoring cutoffs: {}", self.razoring_cutoffs);
-
-        println!("Prob Cut attempted: {}", self.probcut_attempts);
-        println!("Prob Cut cutoffs: {}", self.probcut_cutoffs);
-
-        println!("Futility attempted: {}", self.futility_attempts);
-        println!("Futility pruned: {}", self.futility_prunes);
-
-        println!("TT Probes: {}", self.tt_probes);
-        println!("TT Hits: {}", self.tt_hits);
-        println!("TT exact cutoffs: {}", self.tt_exact_cutoffs);
-        println!("TT bound cutoffs: {}", self.tt_bound_cutoffs);
-        println!();
-    }
-}
-
-impl Default for SearchStats {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[derive(Clone)]
 pub struct SearchInfo {
     pub start_time: Instant,
@@ -2550,11 +1950,10 @@ pub struct SearchInfo {
     pub score: i16,
     pub best_move: Move,
     pub nodes: u64,
+    pub total_nodes: u64,
     pub tb_hits: usize,
     pub tb_pieces_limit: usize,
     pub pv: Vec<Move>,
-
-    pub stats: SearchStats,
 }
 
 impl SearchInfo {
@@ -2566,11 +1965,10 @@ impl SearchInfo {
             seldepth: 0,
             score: 0,
             nodes: 0,
+            total_nodes: 0,
             tb_hits: 0,
             tb_pieces_limit: 0,
             pv: Vec::new(),
-
-            stats: SearchStats::new(),
         }
     }
 
@@ -2602,7 +2000,7 @@ impl SearchInfo {
             self.depth,
             self.seldepth,
             score,
-            self.stats.nodes,
+            self.total_nodes,
             self.tb_hits,
             self.nps(),
             self.start_time.elapsed().as_millis(),
@@ -2612,7 +2010,7 @@ impl SearchInfo {
 
     fn nps(&self) -> u64 {
         let ms = self.start_time.elapsed().as_millis().max(1);
-        self.stats.nodes as u64 * 1000 / ms as u64
+        self.total_nodes as u64 * 1000 / ms as u64
     }
 
     fn check_limits(&mut self, limits: &SearchLimits, shared: &SharedState) {
