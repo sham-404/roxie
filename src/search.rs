@@ -166,7 +166,6 @@ impl Engine {
                 param!(ASP_DELTA_3),
             ];
 
-
             let mut delta = deltas[self.thread_id as usize % 4];
 
             let mut alpha = -INF;
@@ -819,6 +818,7 @@ impl Engine {
         //// ProbCut (Probablistic Cut)
         if depth >= param!(PC_MIN_DEPTH)
             && !in_check
+            && is_non_pv
             && excluded_move == Move::NULL
             && beta.abs() < MATE_IN_MAX_PLY
         {
