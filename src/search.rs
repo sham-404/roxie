@@ -543,100 +543,10 @@ impl Engine {
             }
         }
 
-        // Checking the syzygy tables. A singular search does not search
-        // excluded_move, so a tablebase result (which assumes every move is
-        // available) must not be used there.
-        let piece_count = self.board.all_occ().count_ones();
-        if ply > 0
-            && piece_count <= info.tb_pieces_limit as u32
-            && depth >= 4
-            && excluded_move == Move::NULL
-            && self.board.halfmove_clock() == 0
-            && !self.board.get_castling_rights().has_rights()
+        if let Some(tb_score) =
+            self.probe_syzygy_wdl(key, depth, alpha, beta, ply, excluded_move, info)
         {
-            let mut wdl = 0i8;
-            let mut success = false;
-
-            // probing the TB_HASH cache
-            if let Some((cached_wdl, cached_success)) = TB_HASH.probe(key) {
-                wdl = cached_wdl;
-                success = cached_success;
-                info.tb_hits += 1;
-            } else {
-                // TB_HASH fail
-                let mut tb_success = 0;
-                let probed_wdl = tbprobe::probe_wdl(&mut self.board, &mut tb_success);
-
-                if tb_success != 0 {
-                    info.tb_hits += 1;
-                    wdl = probed_wdl as i8;
-                    success = true;
-                }
-
-                TB_HASH.store(key, wdl, success);
-            }
-
-            if success {
-                let base_eval = self.evaluate(ply as usize);
-
-                let tb_score = match wdl {
-                    -2 => {
-                        // Loss
-                        // add a minor eval penalty so deeper losses look worse.
-                        let eval_penalty = (base_eval / 128).clamp(-50, 50) as i16;
-                        -TB_WIN + ply as i16 + eval_penalty
-                    }
-                    -1 => -2, // Cursed Loss
-                    0 => 0,   // Draw
-                    1 => 2,   // Blessed Win
-                    2 => {
-                        // Win
-                        // add eval_bonus to force the engine to push toward the corner/mate
-                        // instead of shuffling endlessly
-                        let eval_bonus = (base_eval / 128).clamp(0, 50) as i16;
-                        TB_WIN - ply as i16 + eval_bonus
-                    }
-                    _ => 0,
-                };
-
-                let bound = if wdl > 0 {
-                    1 // Lower Bound
-                } else if wdl < 0 {
-                    2 // Upper Bound
-                } else {
-                    0 // Exact
-                };
-
-                let is_exact = bound == 0;
-
-                if is_exact || (bound == 1 && tb_score >= beta) || (bound == 2 && tb_score <= alpha)
-                {
-                    let existing_entry = self.shared.tt.probe(key);
-                    let existing_tt_mv = existing_entry.map_or(Move::NULL, |e| e.best_move());
-                    let existing_score = existing_entry.map_or(0, |e| e.score() as i16);
-
-                    // if it is a mate score, don't overwrite it
-                    if existing_score.abs() > MATE_IN_MAX_PLY {
-                        return tb_score;
-                    }
-
-                    self.shared.tt.store(TTEntry {
-                        key,
-                        depth,
-                        score: tb_score as i32,
-                        flag: if is_exact {
-                            TTFlag::Exact
-                        } else if bound == 1 {
-                            TTFlag::LowerBound
-                        } else {
-                            TTFlag::UpperBound
-                        },
-                        best_move: existing_tt_mv,
-                        age: self.shared.tt.get_generation(),
-                    });
-                    return tb_score;
-                }
-            }
+            return tb_score;
         }
 
         //// Internal Iterative Deepening (IID)
@@ -692,8 +602,8 @@ impl Engine {
                     prev4_piece,
                     excluded_move,
                 },
-                info,
                 limits,
+                info,
             );
         }
 
@@ -774,8 +684,8 @@ impl Engine {
                         prev4_piece,
                         excluded_move: Move::NULL,
                     },
-                    info,
                     limits,
+                    info,
                 );
 
                 // if qsearch also fails to hit alpha, we can safely prune this branch
@@ -816,152 +726,64 @@ impl Engine {
         //// NULL move pruning
 
         //// ProbCut (Probablistic Cut)
-        if depth >= param!(PC_MIN_DEPTH)
-            && !in_check
-            && is_non_pv
-            && excluded_move == Move::NULL
-            && beta.abs() < MATE_IN_MAX_PLY
-        {
-            let pc_margin = param!(PC_MARGIN);
-            let pc_beta = ((beta as i32 + pc_margin).min((MATE_IN_MAX_PLY) as i32)) as i16;
-            let pc_depth = if depth >= param!(PC_SPLIT_DEPTH) {
-                depth - param!(PC_REDUCE_LARGE)
-            } else {
-                depth - param!(PC_REDUCE_SMALL)
-            };
-
-            let tt_move = if tt_move.flag().is_quiet() { Move::NULL } else { tt_move };
-
-            let mut pc_picker = MovePicker::new(
-                tt_move,
-                [Move::NULL; 2],
+        if let Some(cutoff_score) = self.probcut_search(
+            SearchParams {
+                depth,
+                alpha,
+                beta,
+                ply,
+                extension,
                 prev_move,
                 prev_piece,
                 prev2_move,
                 prev2_piece,
+                prev3_move,
+                prev3_piece,
                 prev4_move,
                 prev4_piece,
-                true,
-            );
-
-            while let Some(mv) = self.pick_next_mv(&mut pc_picker) {
-                if !mv.flag().is_promo() && self.board.see(&mv) <= 0 {
-                    continue;
-                }
-
-                if !self.board.is_legal_fast(mv, checkers, pinned) {
-                    continue;
-                }
-
-                let moved_piece = self.board.piece_on(mv.from());
-                let undo = self.make_mv(&mv);
-
-                self.update_nnue(&mv, &undo, ply as usize);
-
-                let pc_score = -self.negamax(
-                    SearchParams {
-                        depth: pc_depth,
-                        alpha: -pc_beta,
-                        beta: -pc_beta + 1, // Zero window
-                        ply: ply + 1,
-                        extension: 0,
-                        prev_move: mv,
-                        prev_piece: moved_piece,
-                        prev2_move: prev_move,
-                        prev2_piece: prev_piece,
-                        prev3_move: prev2_move,
-                        prev3_piece: prev2_piece,
-                        prev4_move: prev3_move,
-                        prev4_piece: prev3_piece,
-                        excluded_move: Move::NULL,
-                    },
-                    limits,
-                    info,
-                );
-
-                self.unmake_mv(&mv, &undo);
-
-                if self.get_abort() {
-                    return VALUE_ZERO;
-                }
-
-                if pc_score >= pc_beta {
-                    // Guard against fake mates from shallow searches
-                    let safe_score = if pc_score >= MATE_IN_MAX_PLY { pc_beta } else { pc_score };
-
-                    self.shared.tt.store(TTEntry {
-                        key,
-                        depth: pc_depth + 1, // Safe depth assumption
-                        score: safe_score as i32,
-                        flag: TTFlag::LowerBound,
-                        best_move: mv,
-                        age: self.shared.tt.get_generation(),
-                    });
-
-                    return safe_score;
-                }
-            }
+                excluded_move,
+            },
+            limits,
+            info,
+            checkers,
+            pinned,
+            in_check,
+            is_non_pv,
+            tt_move,
+            key,
+        ) {
+            return cutoff_score;
         }
-        //// ProbCut (Probablistic Cut)
 
         //// Singular Extension
-        let mut se_extension = 0i32;
-
-        // Only trigger on high depths, when we aren't already doing a singular search,
-        // when we have a valid TT move, and when the TT depth is sufficient.
-        if depth >= param!(SING_MIN_DEPTH)
-            && tt_move != Move::NULL
-            && excluded_move == Move::NULL
-            && tt_depth >= depth - param!(SING_TT_MARGIN)
-            && tt_flag != TTFlag::UpperBound // We need a reliable lower bound for the TT move
-            && tt_score.abs() < MATE_IN_MAX_PLY
-        // Don't extend mates
-        {
-            let singular_margin = depth as i16 * param!(SING_MARGIN_PER_DEPTH);
-            let singular_beta = (tt_score - singular_margin).max(-MATE);
-
-            // Zero-window search at reduced depth, excluding the TT move
-            let se_score = self.negamax(
-                SearchParams {
-                    depth: depth / param!(SING_DEPTH_DIV),
-                    alpha: singular_beta - 1,
-                    beta: singular_beta,
-                    ply,
-                    extension: 0,
-                    prev_move,
-                    prev_piece,
-                    prev2_move,
-                    prev2_piece,
-                    prev3_move,
-                    prev3_piece,
-                    prev4_move,
-                    prev4_piece,
-                    excluded_move: tt_move, // exclude the TT move
-                },
-                limits,
-                info,
-            );
-
-            // If the search failed low, it means no other move can even reach
-            // the TT score minus the margin. Thus TT move is singular
-            if se_score < singular_beta {
-                se_extension = param!(SING_EXT_1);
-
-                if se_score < singular_beta - param!(SING_DOUBLE_MARGIN) {
-                    se_extension = param!(SING_EXT_2);
-                }
-            } else {
-                // beta cutoff
-                if singular_beta >= beta {
-                    return singular_beta;
-                }
-
-                // there are multiple good moves, so we no need to
-                // search the tt deep
-                se_extension = -1;
-            }
-        }
-        //// Singular Extension
+        let se_extension = match self.singular_extenstion(
+            SearchParams {
+                depth,
+                alpha,
+                beta,
+                ply,
+                extension,
+                prev_move,
+                prev_piece,
+                prev2_move,
+                prev2_piece,
+                prev3_move,
+                prev3_piece,
+                prev4_move,
+                prev4_piece,
+                excluded_move,
+            },
+            limits,
+            info,
+            tt_move,
+            tt_depth,
+            tt_score,
+            tt_flag,
+            beta,
+        ) {
+            Ok(se_extension) => se_extension,
+            Err(score) => return score,
+        };
 
         let original_alpha = alpha;
 
@@ -1141,76 +963,22 @@ impl Engine {
             if eval >= beta {
                 fail_high = true;
 
-                let bonus = ((depth as i32 * depth as i32) * param!(HIST_BONUS_QUAD_FACTOR))
-                    .min(param!(HIST_BONUS_MAX));
                 if is_quiet {
-                    self.killers.update(mv, ply);
-
-                    // history maluses
-                    for q_mv in quiet_list.as_slice() {
-                        if *q_mv == mv {
-                            continue;
-                        }
-
-                        // for history
-                        self.history.update(stm_val, q_mv.from(), q_mv.to(), -bonus);
-
-                        // for continuation history
-                        let piece = self.board.piece_on(q_mv.from());
-                        self.continuation_history
-                            .update(prev_move, prev_piece, *q_mv, piece, -bonus);
-                        self.continuation_history_2.update(
-                            prev2_move,
-                            prev2_piece,
-                            *q_mv,
-                            piece,
-                            -bonus,
-                        );
-                        self.continuation_history_4.update(
-                            prev4_move,
-                            prev4_piece,
-                            *q_mv,
-                            piece,
-                            -bonus,
-                        );
-                    }
-
-                    // history bonus scoring
-                    self.history.update(stm_val, mv.from(), mv.to(), bonus);
-
-                    // continuation history scoring
-                    let piece = self.board.piece_on(mv.from());
-                    self.continuation_history.update(prev_move, prev_piece, mv, piece, bonus);
-                    self.continuation_history_2.update(prev2_move, prev2_piece, mv, piece, bonus);
-                    self.continuation_history_4.update(prev4_move, prev4_piece, mv, piece, bonus);
-
-                    // counter moves storing
-                    self.counter_moves.update(prev_move, mv);
+                    self.update_quiet_history(
+                        mv,
+                        depth,
+                        ply,
+                        stm_val,
+                        prev_move,
+                        prev_piece,
+                        prev2_move,
+                        prev2_piece,
+                        prev4_move,
+                        prev4_piece,
+                        &quiet_list,
+                    );
                 } else if is_capture {
-                    // capture maluses
-                    for &cap_mv in cap_list.as_slice() {
-                        if cap_mv == mv {
-                            continue;
-                        }
-
-                        let attacker = self.board.piece_on(cap_mv.from());
-                        let victim = if cap_mv.flag() == MoveFlag::EN_PASSANT {
-                            Piece::PAWN | Piece::enemy(Piece::get_color(attacker))
-                        } else {
-                            self.board.piece_on(cap_mv.to())
-                        };
-
-                        self.capture_history.update(attacker, victim, cap_mv.to(), -bonus);
-                    }
-
-                    let attacker = self.board.piece_on(mv.from());
-                    let victim = if mv.flag() == MoveFlag::EN_PASSANT {
-                        Piece::PAWN | Piece::enemy(Piece::get_color(attacker))
-                    } else {
-                        self.board.piece_on(mv.to())
-                    };
-
-                    self.capture_history.update(attacker, victim, mv.to(), bonus);
+                    self.update_capture_history(mv, depth, &cap_list);
                 }
 
                 break;
@@ -1288,290 +1056,11 @@ impl Engine {
         max_eval
     }
 
-    fn nmp_search(
-        &mut self,
-        params: SearchParams,
-        limits: &SearchLimits,
-        info: &mut SearchInfo,
-        static_eval: i16,
-        in_check: bool,
-        is_improving: bool,
-        is_non_pv: bool,
-    ) -> Option<i16> {
-        let SearchParams {
-            depth,
-            beta,
-            ply,
-            extension,
-            prev_move,
-            prev_piece,
-            prev2_move,
-            prev2_piece,
-            prev3_move,
-            prev3_piece,
-            excluded_move,
-            ..
-        } = params;
-
-        // Conditions for NMP
-        let nmp_depth_limit =
-            if is_improving { param!(NMP_MIN_DEPTH_IMP) } else { param!(NMP_MIN_DEPTH_NON) };
-        let in_nmp_endgame = self.board.get_game_phase().min(24) < param!(NMP_ENDGAME_LIMIT);
-
-        if is_non_pv
-            && depth > nmp_depth_limit
-            && excluded_move == Move::NULL
-            && beta.abs() < MATE_IN_MAX_PLY
-            && static_eval >= beta
-            && !in_check
-            && !in_nmp_endgame
-        {
-            let mut r = param!(NMP_REDUCE_BASE) + depth / param!(NMP_REDUCE_DIV);
-            if !is_improving {
-                r = r.saturating_sub(param!(NMP_NON_IMP_BONUS));
-            }
-
-            let nmp_depth = (depth - 1).saturating_sub(r);
-
-            let old_epsq = self.board.make_null_move();
-            self.update_nnue_null_move(ply as usize);
-
-            // Zero-window search
-            let score = -self.negamax(
-                SearchParams {
-                    depth: nmp_depth,
-                    alpha: -beta,
-                    beta: -beta + 1,
-                    ply: ply + 1,
-                    extension,
-                    prev_move: Move::NULL,
-                    prev_piece: Piece::NONE,
-                    prev2_move: prev_move,
-                    prev2_piece: prev_piece,
-                    prev3_move: prev2_move,
-                    prev3_piece: prev2_piece,
-                    prev4_move: prev3_move,
-                    prev4_piece: prev3_piece,
-                    excluded_move: Move::NULL,
-                },
-                limits,
-                info,
-            );
-
-            self.board.unmake_null_move(old_epsq);
-
-            if self.get_abort() {
-                return None;
-            }
-
-            if score >= beta {
-                // Not returning mate scores from NMP as it can lead to false mates
-                return Some(if score >= MATE_IN_MAX_PLY { beta } else { score });
-            }
-        }
-
-        None
-    }
-
-    fn pv_search(
-        &mut self,
-        mv: Move,
-        mv_idx: usize,
-        moved_piece: PieceInfo,
-        quiet_searched: usize,
-        is_improving: bool,
-        params: SearchParams,
-        limits: &SearchLimits,
-        info: &mut SearchInfo,
-    ) -> i16 {
-        // Only check the limits on root search
-        if self.thread_id == 0 {
-            info.check_limits(limits, &self.shared);
-        }
-
-        let SearchParams {
-            depth,
-            alpha,
-            beta,
-            ply,
-            extension,
-            prev_move,
-            prev_piece,
-            prev2_move,
-            prev2_piece,
-            prev3_move,
-            prev3_piece,
-            prev4_move,
-            prev4_piece,
-            ..
-        } = params;
-
-        let in_check = self.board.in_check();
-        let max_check_ext = param!(CHECK_EXT_MAX);
-        let (extension, next_extensions) =
-            if in_check && extension < max_check_ext { (1, extension + 1) } else { (0, extension) };
-
-        // searching first move with full window
-        if mv_idx == 0 {
-            return -self.negamax(
-                SearchParams {
-                    depth: depth - 1 + extension,
-                    alpha: -beta,
-                    beta: -alpha,
-                    ply: ply + 1,
-                    extension: next_extensions,
-                    prev_move: mv,
-                    prev_piece: moved_piece,
-                    prev2_move: prev_move,
-                    prev2_piece: prev_piece,
-                    prev3_move: prev2_move,
-                    prev3_piece: prev2_piece,
-                    prev4_move: prev3_move,
-                    prev4_piece: prev3_piece,
-                    excluded_move: Move::NULL,
-                },
-                limits,
-                info,
-            );
-        }
-
-        // checking whether lmr is applicable
-        let lmr_depth_limit =
-            if is_improving { param!(LMR_MIN_DEPTH_IMP) } else { param!(LMR_MIN_DEPTH_NON) };
-        let can_reduce = quiet_searched >= param!(LMR_MIN_QUIET)
-            && depth > lmr_depth_limit
-            && !in_check
-            && mv.flag().is_quiet();
-
-        // Late move reduction //
-        let reduction = if can_reduce {
-            // Safely fetch base reduction from table
-            let table_depth = (depth as usize).min(MAX_PLY - 1);
-            let table_idx = mv_idx.min(MAX_MOVES - 1);
-
-            #[cfg(not(feature = "spsa"))]
-            let mut r = LMR_TABLE[table_depth][table_idx];
-
-            // Under SPSA the LMR coefficients can change at runtime, so the
-            // precomputed table may be stale. Compute the base reduction
-            // directly instead.
-            #[cfg(feature = "spsa")]
-            let mut r = {
-                let reduction = param!(LMR_BASE_PCT)
-                    + (table_depth as f64).ln() * (table_idx as f64).ln() / param!(LMR_DIV_PCT);
-                reduction as i32
-            };
-
-            // Continuous history adjustment
-            let adjustment_fac = param!(LMR_HIST_FACTOR);
-            let stm = self.board.side_to_move().opponent().val();
-            let cont_hist =
-                self.continuation_history.get(prev_move, prev_piece, mv, moved_piece) as i32;
-            let cont_hist_2 =
-                self.continuation_history_2.get(prev2_move, prev2_piece, mv, moved_piece) as i32;
-            let cont_hist_4 =
-                self.continuation_history_4.get(prev4_move, prev4_piece, mv, moved_piece) as i32;
-            let hist_score = self.history.get(stm, mv.from(), mv.to())
-                + ((cont_hist + cont_hist_2 + cont_hist_4) >> param!(LMR_CONT_HIST_SHIFT));
-
-            let hist_adjustment = hist_score / adjustment_fac;
-
-            r -= hist_adjustment.clamp(-param!(LMR_HIST_CLAMP), param!(LMR_HIST_CLAMP));
-
-            if !is_improving {
-                r -= param!(LMR_NON_IMP_BONUS);
-            }
-
-            // Counter and killer move adjustment
-            if mv == self.counter_moves.get(prev_move) || self.killers.get(ply).contains(&mv) {
-                r -= param!(LMR_COUNTER_KILLER_BONUS);
-            }
-
-            // Minimum reduction of 0 ply, maximum of depth - 1 to avoid negative depths
-            r.clamp(0, depth as i32 - 1) as u16
-        } else {
-            0
-        };
-        // Late move reduction //
-
-        // Null window search
-        let mut eval = -self.negamax(
-            SearchParams {
-                depth: depth - 1 - reduction + extension,
-                alpha: -alpha - 1,
-                beta: -alpha,
-                ply: ply + 1,
-                extension: next_extensions,
-                prev_move: mv,
-                prev_piece: moved_piece,
-                prev2_move: prev_move,
-                prev2_piece: prev_piece,
-                prev3_move: prev2_move,
-                prev3_piece: prev2_piece,
-                prev4_move: prev3_move,
-                prev4_piece: prev3_piece,
-                excluded_move: Move::NULL,
-            },
-            limits,
-            info,
-        );
-
-        // re-search if fail high
-        if reduction > 0 && eval > alpha {
-            eval = -self.negamax(
-                SearchParams {
-                    depth: depth - 1 + extension,
-                    alpha: -alpha - 1,
-                    beta: -alpha,
-                    ply: ply + 1,
-                    extension: next_extensions,
-                    prev_move: mv,
-                    prev_piece: moved_piece,
-                    prev2_move: prev_move,
-                    prev2_piece: prev_piece,
-                    prev3_move: prev2_move,
-                    prev3_piece: prev2_piece,
-                    prev4_move: prev3_move,
-                    prev4_piece: prev3_piece,
-                    excluded_move: Move::NULL,
-                },
-                limits,
-                info,
-            );
-        }
-
-        // full window re-search if needed
-        if eval > alpha && eval < beta {
-            eval = -self.negamax(
-                SearchParams {
-                    depth: depth - 1 + extension,
-                    alpha: -beta,
-                    beta: -alpha,
-                    ply: ply + 1,
-                    extension: next_extensions,
-                    prev_move: mv,
-                    prev_piece: moved_piece,
-                    prev2_move: prev_move,
-                    prev2_piece: prev_piece,
-                    prev3_move: prev2_move,
-                    prev3_piece: prev2_piece,
-                    prev4_move: prev3_move,
-                    prev4_piece: prev3_piece,
-                    excluded_move: Move::NULL,
-                },
-                limits,
-                info,
-            );
-        }
-
-        eval
-    }
-
     fn quiescence(
         &mut self,
         params: SearchParams,
-        info: &mut SearchInfo,
         limits: &SearchLimits,
+        info: &mut SearchInfo,
     ) -> i16 {
         // Only check the limits on root search
         if self.thread_id == 0 {
@@ -1781,8 +1270,8 @@ impl Engine {
                     prev4_piece: prev3_piece,
                     ..params
                 },
-                info,
                 limits,
+                info,
             );
 
             self.unmake_mv(&mv, &undo);
@@ -1820,6 +1309,678 @@ impl Engine {
         }
 
         best_score
+    }
+}
+
+impl Engine {
+    #[inline(always)]
+    fn nmp_search(
+        &mut self,
+        params: SearchParams,
+        limits: &SearchLimits,
+        info: &mut SearchInfo,
+        static_eval: i16,
+        in_check: bool,
+        is_improving: bool,
+        is_non_pv: bool,
+    ) -> Option<i16> {
+        let SearchParams {
+            depth,
+            beta,
+            ply,
+            extension,
+            prev_move,
+            prev_piece,
+            prev2_move,
+            prev2_piece,
+            prev3_move,
+            prev3_piece,
+            excluded_move,
+            ..
+        } = params;
+
+        // Conditions for NMP
+        let nmp_depth_limit =
+            if is_improving { param!(NMP_MIN_DEPTH_IMP) } else { param!(NMP_MIN_DEPTH_NON) };
+        let in_nmp_endgame = self.board.get_game_phase().min(24) < param!(NMP_ENDGAME_LIMIT);
+
+        if is_non_pv
+            && depth > nmp_depth_limit
+            && excluded_move == Move::NULL
+            && beta.abs() < MATE_IN_MAX_PLY
+            && static_eval >= beta
+            && !in_check
+            && !in_nmp_endgame
+        {
+            let mut r = param!(NMP_REDUCE_BASE) + depth / param!(NMP_REDUCE_DIV);
+            if !is_improving {
+                r = r.saturating_sub(param!(NMP_NON_IMP_BONUS));
+            }
+
+            let nmp_depth = (depth - 1).saturating_sub(r);
+
+            let old_epsq = self.board.make_null_move();
+            self.update_nnue_null_move(ply as usize);
+
+            // Zero-window search
+            let score = -self.negamax(
+                SearchParams {
+                    depth: nmp_depth,
+                    alpha: -beta,
+                    beta: -beta + 1,
+                    ply: ply + 1,
+                    extension,
+                    prev_move: Move::NULL,
+                    prev_piece: Piece::NONE,
+                    prev2_move: prev_move,
+                    prev2_piece: prev_piece,
+                    prev3_move: prev2_move,
+                    prev3_piece: prev2_piece,
+                    prev4_move: prev3_move,
+                    prev4_piece: prev3_piece,
+                    excluded_move: Move::NULL,
+                },
+                limits,
+                info,
+            );
+
+            self.board.unmake_null_move(old_epsq);
+
+            if self.get_abort() {
+                return None;
+            }
+
+            if score >= beta {
+                // Not returning mate scores from NMP as it can lead to false mates
+                return Some(if score >= MATE_IN_MAX_PLY { beta } else { score });
+            }
+        }
+
+        None
+    }
+
+    #[inline(always)]
+    fn pv_search(
+        &mut self,
+        mv: Move,
+        mv_idx: usize,
+        moved_piece: PieceInfo,
+        quiet_searched: usize,
+        is_improving: bool,
+        params: SearchParams,
+        limits: &SearchLimits,
+        info: &mut SearchInfo,
+    ) -> i16 {
+        let SearchParams {
+            depth,
+            alpha,
+            beta,
+            ply,
+            extension,
+            prev_move,
+            prev_piece,
+            prev2_move,
+            prev2_piece,
+            prev3_move,
+            prev3_piece,
+            prev4_move,
+            prev4_piece,
+            ..
+        } = params;
+
+        let in_check = self.board.in_check();
+        let max_check_ext = param!(CHECK_EXT_MAX);
+        let (extension, next_extensions) =
+            if in_check && extension < max_check_ext { (1, extension + 1) } else { (0, extension) };
+
+        // searching first move with full window
+        if mv_idx == 0 {
+            return -self.negamax(
+                SearchParams {
+                    depth: depth - 1 + extension,
+                    alpha: -beta,
+                    beta: -alpha,
+                    ply: ply + 1,
+                    extension: next_extensions,
+                    prev_move: mv,
+                    prev_piece: moved_piece,
+                    prev2_move: prev_move,
+                    prev2_piece: prev_piece,
+                    prev3_move: prev2_move,
+                    prev3_piece: prev2_piece,
+                    prev4_move: prev3_move,
+                    prev4_piece: prev3_piece,
+                    excluded_move: Move::NULL,
+                },
+                limits,
+                info,
+            );
+        }
+
+        // checking whether lmr is applicable
+        let lmr_depth_limit =
+            if is_improving { param!(LMR_MIN_DEPTH_IMP) } else { param!(LMR_MIN_DEPTH_NON) };
+        let can_reduce = quiet_searched >= param!(LMR_MIN_QUIET)
+            && depth > lmr_depth_limit
+            && !in_check
+            && mv.flag().is_quiet();
+
+        // Late move reduction //
+        let reduction = if can_reduce {
+            // Safely fetch base reduction from table
+            let table_depth = (depth as usize).min(MAX_PLY - 1);
+            let table_idx = mv_idx.min(MAX_MOVES - 1);
+
+            #[cfg(not(feature = "spsa"))]
+            let mut r = LMR_TABLE[table_depth][table_idx];
+
+            // Under SPSA the LMR coefficients can change at runtime, so the
+            // precomputed table may be stale. Compute the base reduction
+            // directly instead.
+            #[cfg(feature = "spsa")]
+            let mut r = {
+                let reduction = param!(LMR_BASE_PCT)
+                    + (table_depth as f64).ln() * (table_idx as f64).ln() / param!(LMR_DIV_PCT);
+                reduction as i32
+            };
+
+            // Continuous history adjustment
+            let adjustment_fac = param!(LMR_HIST_FACTOR);
+            let stm = self.board.side_to_move().opponent().val();
+            let cont_hist =
+                self.continuation_history.get(prev_move, prev_piece, mv, moved_piece) as i32;
+            let cont_hist_2 =
+                self.continuation_history_2.get(prev2_move, prev2_piece, mv, moved_piece) as i32;
+            let cont_hist_4 =
+                self.continuation_history_4.get(prev4_move, prev4_piece, mv, moved_piece) as i32;
+            let hist_score = self.history.get(stm, mv.from(), mv.to())
+                + ((cont_hist + cont_hist_2 + cont_hist_4) >> param!(LMR_CONT_HIST_SHIFT));
+
+            let hist_adjustment = hist_score / adjustment_fac;
+
+            r -= hist_adjustment.clamp(-param!(LMR_HIST_CLAMP), param!(LMR_HIST_CLAMP));
+
+            if !is_improving {
+                r -= param!(LMR_NON_IMP_BONUS);
+            }
+
+            // Counter and killer move adjustment
+            if mv == self.counter_moves.get(prev_move) || self.killers.get(ply).contains(&mv) {
+                r -= param!(LMR_COUNTER_KILLER_BONUS);
+            }
+
+            // Minimum reduction of 0 ply, maximum of depth - 1 to avoid negative depths
+            r.clamp(0, depth as i32 - 1) as u16
+        } else {
+            0
+        };
+        // Late move reduction //
+
+        // Null window search
+        let mut eval = -self.negamax(
+            SearchParams {
+                depth: depth - 1 - reduction + extension,
+                alpha: -alpha - 1,
+                beta: -alpha,
+                ply: ply + 1,
+                extension: next_extensions,
+                prev_move: mv,
+                prev_piece: moved_piece,
+                prev2_move: prev_move,
+                prev2_piece: prev_piece,
+                prev3_move: prev2_move,
+                prev3_piece: prev2_piece,
+                prev4_move: prev3_move,
+                prev4_piece: prev3_piece,
+                excluded_move: Move::NULL,
+            },
+            limits,
+            info,
+        );
+
+        // re-search if fail high
+        if reduction > 0 && eval > alpha {
+            eval = -self.negamax(
+                SearchParams {
+                    depth: depth - 1 + extension,
+                    alpha: -alpha - 1,
+                    beta: -alpha,
+                    ply: ply + 1,
+                    extension: next_extensions,
+                    prev_move: mv,
+                    prev_piece: moved_piece,
+                    prev2_move: prev_move,
+                    prev2_piece: prev_piece,
+                    prev3_move: prev2_move,
+                    prev3_piece: prev2_piece,
+                    prev4_move: prev3_move,
+                    prev4_piece: prev3_piece,
+                    excluded_move: Move::NULL,
+                },
+                limits,
+                info,
+            );
+        }
+
+        // full window re-search if needed
+        if eval > alpha && eval < beta {
+            eval = -self.negamax(
+                SearchParams {
+                    depth: depth - 1 + extension,
+                    alpha: -beta,
+                    beta: -alpha,
+                    ply: ply + 1,
+                    extension: next_extensions,
+                    prev_move: mv,
+                    prev_piece: moved_piece,
+                    prev2_move: prev_move,
+                    prev2_piece: prev_piece,
+                    prev3_move: prev2_move,
+                    prev3_piece: prev2_piece,
+                    prev4_move: prev3_move,
+                    prev4_piece: prev3_piece,
+                    excluded_move: Move::NULL,
+                },
+                limits,
+                info,
+            );
+        }
+
+        eval
+    }
+
+    #[inline(always)]
+    fn probe_syzygy_wdl(
+        &mut self,
+        key: u64,
+        depth: u16,
+        alpha: i16,
+        beta: i16,
+        ply: i32,
+        excluded_move: Move,
+        info: &mut SearchInfo,
+    ) -> Option<i16> {
+        // Checking the syzygy tables. A singular search does not search
+        // excluded_move, so a tablebase result (which assumes every move is
+        // available) must not be used there.
+        let piece_count = self.board.all_occ().count_ones();
+        if ply > 0
+            && piece_count <= info.tb_pieces_limit as u32
+            && depth >= 4
+            && excluded_move == Move::NULL
+            && self.board.halfmove_clock() == 0
+            && !self.board.get_castling_rights().has_rights()
+        {
+            let mut wdl = 0i8;
+            let mut success = false;
+
+            // probing the TB_HASH cache
+            if let Some((cached_wdl, cached_success)) = TB_HASH.probe(key) {
+                wdl = cached_wdl;
+                success = cached_success;
+                info.tb_hits += 1;
+            } else {
+                // TB_HASH fail
+                let mut tb_success = 0;
+                let probed_wdl = tbprobe::probe_wdl(&mut self.board, &mut tb_success);
+
+                if tb_success != 0 {
+                    info.tb_hits += 1;
+                    wdl = probed_wdl as i8;
+                    success = true;
+                }
+
+                TB_HASH.store(key, wdl, success);
+            }
+
+            if success {
+                let base_eval = self.evaluate(ply as usize);
+
+                let tb_score = match wdl {
+                    -2 => {
+                        // Loss
+                        // add a minor eval penalty so deeper losses look worse.
+                        let eval_penalty = (base_eval / 128).clamp(-50, 50) as i16;
+                        -TB_WIN + ply as i16 + eval_penalty
+                    }
+                    -1 => -2, // Cursed Loss
+                    0 => 0,   // Draw
+                    1 => 2,   // Blessed Win
+                    2 => {
+                        // Win
+                        // add eval_bonus to force the engine to push toward the corner/mate
+                        // instead of shuffling endlessly
+                        let eval_bonus = (base_eval / 128).clamp(0, 50) as i16;
+                        TB_WIN - ply as i16 + eval_bonus
+                    }
+                    _ => 0,
+                };
+
+                let bound = if wdl > 0 {
+                    1 // Lower Bound
+                } else if wdl < 0 {
+                    2 // Upper Bound
+                } else {
+                    0 // Exact
+                };
+
+                let is_exact = bound == 0;
+
+                if is_exact || (bound == 1 && tb_score >= beta) || (bound == 2 && tb_score <= alpha)
+                {
+                    let existing_entry = self.shared.tt.probe(key);
+                    let existing_tt_mv = existing_entry.map_or(Move::NULL, |e| e.best_move());
+                    let existing_score = existing_entry.map_or(0, |e| e.score() as i16);
+
+                    // if it is a mate score, don't overwrite it
+                    if existing_score.abs() > MATE_IN_MAX_PLY {
+                        return Some(tb_score);
+                    }
+
+                    self.shared.tt.store(TTEntry {
+                        key,
+                        depth,
+                        score: tb_score as i32,
+                        flag: if is_exact {
+                            TTFlag::Exact
+                        } else if bound == 1 {
+                            TTFlag::LowerBound
+                        } else {
+                            TTFlag::UpperBound
+                        },
+                        best_move: existing_tt_mv,
+                        age: self.shared.tt.get_generation(),
+                    });
+                    return Some(tb_score);
+                }
+            }
+        }
+
+        None
+    }
+
+    #[inline(always)]
+    fn singular_extenstion(
+        &mut self,
+        params: SearchParams,
+        limits: &SearchLimits,
+        info: &mut SearchInfo,
+        tt_move: Move,
+        tt_depth: u16,
+        tt_score: i16,
+        tt_flag: TTFlag,
+        beta: i16,
+    ) -> Result<i32, i16> {
+        let SearchParams {
+            depth,
+            ply,
+            prev_move,
+            prev_piece,
+            prev2_move,
+            prev2_piece,
+            prev3_move,
+            prev3_piece,
+            prev4_move,
+            prev4_piece,
+            excluded_move,
+            ..
+        } = params;
+        let mut se_extension = 0i32;
+
+        // Only trigger on high depths, when we aren't already doing a singular search,
+        // when we have a valid TT move, and when the TT depth is sufficient.
+        if depth >= param!(SING_MIN_DEPTH)
+            && tt_move != Move::NULL
+            && excluded_move == Move::NULL
+            && tt_depth >= depth - param!(SING_TT_MARGIN)
+            && tt_flag != TTFlag::UpperBound // We need a reliable lower bound for the TT move
+            && tt_score.abs() < MATE_IN_MAX_PLY
+        // Don't extend mates
+        {
+            let singular_margin = depth as i16 * param!(SING_MARGIN_PER_DEPTH);
+            let singular_beta = (tt_score - singular_margin).max(-MATE);
+
+            // Zero-window search at reduced depth, excluding the TT move
+            let se_score = self.negamax(
+                SearchParams {
+                    depth: depth / param!(SING_DEPTH_DIV),
+                    alpha: singular_beta - 1,
+                    beta: singular_beta,
+                    ply,
+                    extension: 0,
+                    prev_move,
+                    prev_piece,
+                    prev2_move,
+                    prev2_piece,
+                    prev3_move,
+                    prev3_piece,
+                    prev4_move,
+                    prev4_piece,
+                    excluded_move: tt_move, // exclude the TT move
+                },
+                limits,
+                info,
+            );
+
+            // If the search failed low, it means no other move can even reach
+            // the TT score minus the margin. Thus TT move is singular
+            if se_score < singular_beta {
+                se_extension = param!(SING_EXT_1);
+
+                if se_score < singular_beta - param!(SING_DOUBLE_MARGIN) {
+                    se_extension = param!(SING_EXT_2);
+                }
+            } else {
+                // beta cutoff
+                if singular_beta >= beta {
+                    return Err(singular_beta);
+                }
+
+                // there are multiple good moves, so we no need to
+                // search the tt deep
+                se_extension = -1;
+            }
+        }
+
+        Ok(se_extension)
+    }
+
+    #[inline(always)]
+    fn probcut_search(
+        &mut self,
+        params: SearchParams,
+        limits: &SearchLimits,
+        info: &mut SearchInfo,
+        checkers: u64,
+        pinned: u64,
+        in_check: bool,
+        is_non_pv: bool,
+        tt_move: Move,
+        key: u64,
+    ) -> Option<i16> {
+        let SearchParams {
+            depth,
+            beta,
+            ply,
+            prev_move,
+            prev_piece,
+            prev2_move,
+            prev2_piece,
+            prev3_move,
+            prev3_piece,
+            prev4_move,
+            prev4_piece,
+            excluded_move,
+            ..
+        } = params;
+
+        if depth >= param!(PC_MIN_DEPTH)
+            && !in_check
+            && is_non_pv
+            && excluded_move == Move::NULL
+            && beta.abs() < MATE_IN_MAX_PLY
+        {
+            let pc_margin = param!(PC_MARGIN);
+            let pc_beta = ((beta as i32 + pc_margin).min((MATE_IN_MAX_PLY) as i32)) as i16;
+            let pc_depth = if depth >= param!(PC_SPLIT_DEPTH) {
+                depth - param!(PC_REDUCE_LARGE)
+            } else {
+                depth - param!(PC_REDUCE_SMALL)
+            };
+
+            let tt_move = if tt_move.flag().is_quiet() { Move::NULL } else { tt_move };
+
+            let mut pc_picker = MovePicker::new(
+                tt_move,
+                [Move::NULL; 2],
+                prev_move,
+                prev_piece,
+                prev2_move,
+                prev2_piece,
+                prev4_move,
+                prev4_piece,
+                true,
+            );
+
+            while let Some(mv) = self.pick_next_mv(&mut pc_picker) {
+                if !mv.flag().is_promo() && self.board.see(&mv) <= 0 {
+                    continue;
+                }
+
+                if !self.board.is_legal_fast(mv, checkers, pinned) {
+                    continue;
+                }
+
+                let moved_piece = self.board.piece_on(mv.from());
+                let undo = self.make_mv(&mv);
+
+                self.update_nnue(&mv, &undo, ply as usize);
+
+                let pc_score = -self.negamax(
+                    SearchParams {
+                        depth: pc_depth,
+                        alpha: -pc_beta,
+                        beta: -pc_beta + 1, // Zero window
+                        ply: ply + 1,
+                        extension: 0,
+                        prev_move: mv,
+                        prev_piece: moved_piece,
+                        prev2_move: prev_move,
+                        prev2_piece: prev_piece,
+                        prev3_move: prev2_move,
+                        prev3_piece: prev2_piece,
+                        prev4_move: prev3_move,
+                        prev4_piece: prev3_piece,
+                        excluded_move: Move::NULL,
+                    },
+                    limits,
+                    info,
+                );
+
+                self.unmake_mv(&mv, &undo);
+
+                if self.get_abort() {
+                    return Some(VALUE_ZERO);
+                }
+
+                if pc_score >= pc_beta {
+                    // Guard against fake mates from shallow searches
+                    let safe_score = if pc_score >= MATE_IN_MAX_PLY { pc_beta } else { pc_score };
+
+                    self.shared.tt.store(TTEntry {
+                        key,
+                        depth: pc_depth + 1, // Safe depth assumption
+                        score: safe_score as i32,
+                        flag: TTFlag::LowerBound,
+                        best_move: mv,
+                        age: self.shared.tt.get_generation(),
+                    });
+
+                    return Some(safe_score);
+                }
+            }
+        }
+        //// ProbCut (Probablistic Cut)
+
+        None
+    }
+
+    #[inline(always)]
+    fn update_quiet_history(
+        &mut self,
+        mv: Move,
+        depth: u16,
+        ply: i32,
+        stm_val: usize,
+        prev_move: Move,
+        prev_piece: PieceInfo,
+        prev2_move: Move,
+        prev2_piece: PieceInfo,
+        prev4_move: Move,
+        prev4_piece: PieceInfo,
+        quiet_list: &MoveList,
+    ) {
+        let bonus = ((depth as i32 * depth as i32) * param!(HIST_BONUS_QUAD_FACTOR))
+            .min(param!(HIST_BONUS_MAX));
+        self.killers.update(mv, ply);
+
+        // history maluses
+        for q_mv in quiet_list.as_slice() {
+            if *q_mv == mv {
+                continue;
+            }
+
+            // for history
+            self.history.update(stm_val, q_mv.from(), q_mv.to(), -bonus);
+
+            // for continuation history
+            let piece = self.board.piece_on(q_mv.from());
+            self.continuation_history.update(prev_move, prev_piece, *q_mv, piece, -bonus);
+            self.continuation_history_2.update(prev2_move, prev2_piece, *q_mv, piece, -bonus);
+            self.continuation_history_4.update(prev4_move, prev4_piece, *q_mv, piece, -bonus);
+        }
+
+        // history bonus scoring
+        self.history.update(stm_val, mv.from(), mv.to(), bonus);
+
+        // continuation history scoring
+        let piece = self.board.piece_on(mv.from());
+        self.continuation_history.update(prev_move, prev_piece, mv, piece, bonus);
+        self.continuation_history_2.update(prev2_move, prev2_piece, mv, piece, bonus);
+        self.continuation_history_4.update(prev4_move, prev4_piece, mv, piece, bonus);
+
+        // counter moves storing
+        self.counter_moves.update(prev_move, mv);
+    }
+
+    #[inline(always)]
+    fn update_capture_history(&mut self, mv: Move, depth: u16, cap_list: &MoveList) {
+        let bonus = ((depth as i32 * depth as i32) * param!(HIST_BONUS_QUAD_FACTOR))
+            .min(param!(HIST_BONUS_MAX));
+        // capture maluses
+        for &cap_mv in cap_list.as_slice() {
+            if cap_mv == mv {
+                continue;
+            }
+
+            let attacker = self.board.piece_on(cap_mv.from());
+            let victim = if cap_mv.flag() == MoveFlag::EN_PASSANT {
+                Piece::PAWN | Piece::enemy(Piece::get_color(attacker))
+            } else {
+                self.board.piece_on(cap_mv.to())
+            };
+
+            self.capture_history.update(attacker, victim, cap_mv.to(), -bonus);
+        }
+
+        let attacker = self.board.piece_on(mv.from());
+        let victim = if mv.flag() == MoveFlag::EN_PASSANT {
+            Piece::PAWN | Piece::enemy(Piece::get_color(attacker))
+        } else {
+            self.board.piece_on(mv.to())
+        };
+
+        self.capture_history.update(attacker, victim, mv.to(), bonus);
     }
 }
 
