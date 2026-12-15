@@ -719,9 +719,3 @@ impl EvalBuf {
         EvalBuf { fc1: [0; HL1 * 2], fc2: [0; HL2], fc3: [0; HL3], fc4: [0; OUTPUT] }
     }
 }
-
-impl Default for EvalBuf {
-    fn default() -> Self {
-        Self::new()
-    }
-}

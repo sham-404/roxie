@@ -406,12 +406,6 @@ impl GameHistory {
     }
 }
 
-impl Default for GameHistory {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Color {
@@ -498,11 +492,5 @@ impl CastlingRights {
     #[inline(always)]
     pub fn update(&mut self, from: usize, to: usize) {
         self.0 &= CASTLING_MASKS[from] & CASTLING_MASKS[to];
-    }
-}
-
-impl Default for CastlingRights {
-    fn default() -> Self {
-        Self::new()
     }
 }

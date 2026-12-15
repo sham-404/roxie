@@ -169,12 +169,6 @@ impl Engine {
     }
 }
 
-impl Default for Engine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 pub struct HistoryTable {
     table: [[[i32; 64]; 64]; 2],
 }
@@ -194,12 +188,6 @@ impl HistoryTable {
     #[inline(always)]
     pub fn get(&self, stm: usize, from: usize, to: usize) -> i32 {
         self.table[stm][from][to]
-    }
-}
-
-impl Default for HistoryTable {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -249,12 +237,6 @@ impl CountermoveTable {
     #[inline(always)]
     pub fn get(&self, prev_mv: Move) -> Move {
         self.table[prev_mv.from()][prev_mv.to()]
-    }
-}
-
-impl Default for CountermoveTable {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -310,12 +292,6 @@ impl ContinuationHistory {
     }
 }
 
-impl Default for ContinuationHistory {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 pub struct EvalHistory {
     evals: [i16; MAX_PLY],
     checks: [bool; MAX_PLY],
@@ -353,12 +329,6 @@ impl EvalHistory {
     }
 }
 
-impl Default for EvalHistory {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 const MAX_CAP_HISTORY: i32 = 8192;
 pub struct CaptureHistory {
     // [atk_piece_idx (0 - 11)][victim_type_idx (0 - 5)][to_sq (0 - 64)]
@@ -385,12 +355,6 @@ impl CaptureHistory {
         let h = &mut self.table[att_idx][vic_type_idx][to];
         *h += bonus - (*h * bonus.abs()) / MAX_CAP_HISTORY;
         *h = (*h).clamp(-MAX_CAP_HISTORY, MAX_CAP_HISTORY);
-    }
-}
-
-impl Default for CaptureHistory {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -489,12 +453,6 @@ impl CorrectionHistory {
         Self::blend(&mut self.non_pawn_table[stm][non_pawn_idx], err, weight);
         Self::blend(&mut self.material_table[stm][material_idx], err, weight);
         Self::blend(&mut self.king_table[stm][king_idx], err, weight);
-    }
-}
-
-impl Default for CorrectionHistory {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
