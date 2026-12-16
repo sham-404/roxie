@@ -10,6 +10,10 @@ tests/results
 # Ignoring the binary produced by makefile
 roxie*
 
+# Ignoring the nnue, which i keep for testing in 
+# non nnue embedded binaries
+/blaze.nnue
+
 !src/*.nnue
 
 local_tests/

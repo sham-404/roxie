@@ -1,7 +1,4 @@
-use std::{
-    io::{Cursor, Read},
-    sync::OnceLock,
-};
+use std::{io::Read, sync::OnceLock};
 
 #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
 use std::arch::x86_64::*;
@@ -22,7 +19,12 @@ pub const HL2: usize = 16;
 pub const HL3: usize = 16;
 pub const OUTPUT: usize = 1;
 pub const MAGIC: &[u8; 8] = b"BLAZE_V#";
+
+#[cfg(feature = "embed-nnue")]
 pub const NN_DATA: &[u8] = include_bytes!("blaze.nnue");
+
+#[cfg(not(feature = "embed-nnue"))]
+pub const NN_PATH: &str = "blaze.nnue";
 
 pub const QP: i32 = 8;
 pub const Q: f32 = (1 << QP) as f32; // 256.0
@@ -55,10 +57,20 @@ pub static NETWORK: OnceLock<Network> = OnceLock::new();
 
 pub fn init_nn() {
     NETWORK.get_or_init(|| {
-        let mut reader = Cursor::new(NN_DATA);
-        let nn = Network::load(&mut reader);
-        assert_eq!(reader.position() as usize, NN_DATA.len());
-        nn
+        #[cfg(feature = "embed-nnue")]
+        {
+            let mut reader = std::io::Cursor::new(NN_DATA);
+            let nn = Network::load(&mut reader);
+            assert_eq!(reader.position() as usize, NN_DATA.len());
+            nn
+        }
+
+        #[cfg(not(feature = "embed-nnue"))]
+        {
+            let file = std::fs::File::open(NN_PATH).expect("Failed to open blaze.nnue");
+            let mut reader = std::io::BufReader::new(file);
+            Network::load(&mut reader)
+        }
     });
 }
 

@@ -6,9 +6,16 @@ edition = "2024"
 [dependencies]
 
 [features]
+default = ["embed-nnue"]
+
 # Exposed uci parameters, dynamic parameter updations
 # feature used for spsa tuning.
 spsa = []
+
+# Default feature build embeds the nnue directly, while other
+# is not embedded and picks up the nnue alongside the binary
+# (used for testing so i get fast and lightweight binary)
+embed-nnue = [] 
 
 [profile.release]
 opt-level = 3
