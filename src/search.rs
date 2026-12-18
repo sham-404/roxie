@@ -2127,6 +2127,10 @@ impl SearchInfo {
         }
     }
 
+    pub fn is_mate(&self) -> bool {
+        self.score.abs() > MATE_IN_MAX_PLY
+    }
+
     pub fn print(&self) {
         let mut pv_str = if self.pv.is_empty() { String::new() } else { String::from("pv ") };
 
