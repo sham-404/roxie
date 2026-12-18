@@ -1732,13 +1732,14 @@ impl Engine {
         if depth >= param!(SING_MIN_DEPTH)
             && tt_move != Move::NULL
             && excluded_move == Move::NULL
-            && tt_depth >= depth - param!(SING_TT_MARGIN)
+            && tt_depth + param!(SING_TT_MARGIN) >= depth
             && tt_flag != TTFlag::UpperBound // We need a reliable lower bound for the TT move
+            && ply > 0
             && tt_score.abs() < MATE_IN_MAX_PLY
         // Don't extend mates
         {
             let singular_margin = depth as i16 * param!(SING_MARGIN_PER_DEPTH);
-            let singular_beta = (tt_score - singular_margin).max(-MATE);
+            let singular_beta = (tt_score - singular_margin).max(-MATE + 1);
 
             // Zero-window search at reduced depth, excluding the TT move
             let se_score = self.negamax(
@@ -1761,6 +1762,10 @@ impl Engine {
                 limits,
                 info,
             );
+
+            if self.get_abort() {
+                return Ok(VALUE_ZERO as i32);
+            }
 
             // If the search failed low, it means no other move can even reach
             // the TT score minus the margin. Thus TT move is singular
