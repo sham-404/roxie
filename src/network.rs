@@ -67,7 +67,14 @@ pub fn init_nn() {
 
         #[cfg(not(feature = "embed-nnue"))]
         {
-            let file = std::fs::File::open(NN_PATH).expect("Failed to open blaze.nnue");
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                .expect("Failed to determine executable directory");
+            let path = exe_dir.join(NN_PATH);
+
+            let file = std::fs::File::open(&path)
+                .unwrap_or_else(|e| panic!("Failed to open {}: {e}", path.display()));
             let mut reader = std::io::BufReader::new(file);
             Network::load(&mut reader)
         }
