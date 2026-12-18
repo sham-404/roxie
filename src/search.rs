@@ -1734,8 +1734,9 @@ impl Engine {
         if depth >= param!(SING_MIN_DEPTH)
             && tt_move != Move::NULL
             && excluded_move == Move::NULL
-            && tt_depth >= depth - param!(SING_TT_MARGIN)
+            && tt_depth + param!(SING_TT_MARGIN) >= depth
             && tt_flag != TTFlag::UpperBound // We need a reliable lower bound for the TT move
+            && ply > 0
             && tt_score.abs() < MATE_IN_MAX_PLY
         // Don't extend mates
         {
@@ -1768,6 +1769,10 @@ impl Engine {
                 limits,
                 info,
             );
+
+            if self.get_abort() {
+                return Ok(VALUE_ZERO as i32);
+            }
 
             // If the search failed low, it means no other move can even reach
             // the TT score minus the margin. Thus TT move is singular
@@ -2137,6 +2142,10 @@ impl SearchInfo {
         } else {
             None
         }
+    }
+
+    pub fn is_mate(&self) -> bool {
+        self.score.abs() > MATE_IN_MAX_PLY
     }
 
     pub fn print(&self) {

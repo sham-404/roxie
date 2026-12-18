@@ -53,6 +53,8 @@ pub fn run_bench() {
     init_all();
     let mut engine = Engine::new();
     let mut total_nodes = 0u64;
+    let mut ebf_sum = 0f64;
+    let mut ebf_samples = 0u64;
     let depth = 12;
     let start = std::time::Instant::now();
 
@@ -60,6 +62,7 @@ pub fn run_bench() {
         engine.reset();
         engine.setup_pos(fen);
 
+        uci_print!("fen: {}", fen);
         let res = engine.search_without_uci(&&SearchLimits::with_depth(depth), |info| {
             info.print();
         });
@@ -67,16 +70,20 @@ pub fn run_bench() {
         uci_print!("bestmove {}", res.best_move.to_coord());
         uci_print!();
 
-        // Single threaded run so uses res.nodes instead of res.stats.nodes
-        // (though both will be same for single threaded run)
         total_nodes += res.nodes;
+        if !res.is_mate() && res.depth > 0 {
+            ebf_sum += (res.nodes as f64).powf(1.0 / res.depth as f64);
+            ebf_samples += 1;
+        }
     }
 
     let elapsed_ms = start.elapsed().as_millis().max(1) as u64;
     let nps = (total_nodes * 1000) / elapsed_ms;
+    let avg_ebf = if ebf_samples > 0 { ebf_sum / ebf_samples as f64 } else { 0.0 };
 
     println!("===========================");
     println!("Total time (ms) : {}", elapsed_ms);
     println!("Nodes searched  : {}", total_nodes);
     println!("Nodes/second    : {}", nps);
+    println!("Average ebf     : {:.3}", avg_ebf);
 }
