@@ -8,7 +8,7 @@ use crate::zobrist::{CASTLING_KEYS, ENPASSANT_KEYS, MATERIAL_KEYS, SIDE_KEY, ZOB
 
 const PIECE_VALS: [i32; 6] = [100, 320, 330, 500, 900, 0];
 
-// BETWEEN_TABLE[sq1][sq2] = all squares between sq1 and sq2 if valid
+/// BETWEEN_TABLE`[sq1][sq2]` = all squares between sq1 and sq2 if valid
 pub static BETWEEN_TABLE: OnceLock<[[u64; 64]; 64]> = OnceLock::new();
 // LINE_TABLE[sq1][sq2] = whole file or diag consisting sq1 and sq2 if valid
 pub static LINE_TABLE: OnceLock<[[u64; 64]; 64]> = OnceLock::new();
@@ -864,7 +864,7 @@ impl Board {
 
     #[inline(always)]
     pub fn is_insufficient_material(&self) -> bool {
-        let total_pieces = self.all_occ().count_ones();
+        let total_pieces = self.piece_count();
 
         // K vs K
         if total_pieces == 2 {
@@ -1105,6 +1105,11 @@ impl Board {
                 }
             }
         }
+    }
+
+    #[inline(always)]
+    pub fn piece_count(&self) -> usize {
+        self.all_occ().count_ones() as usize
     }
 
     #[inline(always)]

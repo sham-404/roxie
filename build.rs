@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::Command;
 
 const NET_NAME: &str = "blaze.nnue";
-const NET_URL: &str = "https://huggingface.co/datasets/ShamSujith/blaze_nnue/resolve/main/blaze_(768x8b)x256x16x16x1.nnue";
-const NET_SHA256: &str = "c1cb7c2fcafe226744e3894ac1e31dae81631c7f633a242acdd552fd5ad2a433";
+const NET_URL: &str = "https://huggingface.co/datasets/ShamSujith/blaze_nnue/resolve/main/blaze_(768x16b)x1024x8b.nnue";
+const NET_SHA256: &str = "ad6bb8e4bacdbbe81d2c70436ab4f1ae8a84cb7370fc72fd2166d5b6375be472";
 
 fn compute_sha256(path: &Path) -> Option<String> {
     if cfg!(windows) {

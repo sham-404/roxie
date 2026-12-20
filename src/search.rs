@@ -89,11 +89,11 @@ impl Engine {
         let mut last_complete_info = info.clone();
 
         //// Root WDL probing
-        let piece_count = self.board.all_occ().count_ones();
+        let piece_count = self.board.piece_count();
         let mut tb_root_moves = TbRootMoves { moves: Vec::with_capacity(256) };
         let mut best_root_tb_mv = Move::NULL;
 
-        if piece_count <= info.tb_pieces_limit as u32
+        if piece_count <= info.tb_pieces_limit
             && !self.board.get_castling_rights().has_rights()
         {
             // Use rule50 = true, has_repeated = false (assuming no repetitions at root)
@@ -1603,9 +1603,9 @@ impl Engine {
         // Checking the syzygy tables. A singular search does not search
         // excluded_move, so a tablebase result (which assumes every move is
         // available) must not be used there.
-        let piece_count = self.board.all_occ().count_ones();
+        let piece_count = self.board.piece_count();
         if ply > 0
-            && piece_count <= info.tb_pieces_limit as u32
+            && piece_count <= info.tb_pieces_limit
             && depth >= 4
             && excluded_move == Move::NULL
             && self.board.halfmove_clock() == 0

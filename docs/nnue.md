@@ -1,65 +1,51 @@
 # Roxie NNUE Architecture (Blaze)
 
-Roxie evaluates chess positions using a custom, highly optimized, efficiently updatable neural network (NNUE). The network is trained to predict game outcomes and translates those probabilities into a standard centipawn evaluation.
+Roxie evaluates chess positions using an efficiently updatable neural network (NNUE) quantized to integer arithmetic for fast CPU inference. Weights are stored in a raw binary file (`blaze.nnue`).
 
-The network weights and biases are quantized into integers for rapid inference and stored in a proprietary binary format (`blaze.nnue`).
+## Network Topology
 
----
+Roxie uses a **16-bucket mirrored 768** architecture with **8 output buckets** selected by piece count:
 
-## 🧠 Network Topology
+`(16 * 768) -> 1024x2 -> 8`
 
-Roxie utilizes a **Bucketed 768** architecture. The perspective of the board is split between the White and Black kings, processing features relative to their positions. To optimize learning and capacity, king placements are divided into 8 distinct buckets (`KING_BUCKETS`) with horizontal board mirroring (`MIRROR_MASK`) applied.
+- **Input Layer (12,288):** 16 king buckets * 12 piece types * 64 squares, with horizontal mirroring applied based on king file.
+- **Hidden Layer 1 (HL1):** 1,024 neurons per perspective (2,048 concatenated: side to move first, then opponent). Updated incrementally via an accumulator.
+- **Output Layer (8 buckets):** Direct linear projection from the activated HL1 state to 1 scalar evaluation, indexed by the active output bucket (`piece_count`).
 
-The layer structure is `6144 -> 256*2 -> 16 -> 16 -> 1`.
+## Incremental Accumulator
 
-* **Input Layer (6144):** 8 king buckets * 12 piece types * 64 piece squares.
-* **Hidden Layer 1 (HL1):** 256 neurons per color (512 total). This layer is incrementally updated using an accumulator.
-* **Hidden Layer 2 (HL2):** 16 neurons.
-* **Hidden Layer 3 (HL3):** 16 neurons.
-* **Output Layer:** 1 neuron representing the final evaluation.
+To avoid recomputing the input layer at every search node, Roxie maintains the HL1 accumulator state per ply:
 
----
+- **Quiet move:** Subtract `from` feature, add `to` feature.
+- **Capture:** Subtract `from` and `captured` features, add `to` feature.
 
-## ⚡ Incremental Accumulator & Bucketed Features
+Each feature index is computed relative to that side's king bucket and mirror mask:
 
-Recalculating the input layer for every node in the search tree is computationally impossible for a high-performance engine. Roxie solves this using an **Incremental Accumulator**.
-
-Instead of evaluating the board from scratch, Roxie stores the state of `HL1` at each ply in the search tree. When a piece moves, the engine only updates the active features that changed:
-* Subtract the weights of the piece leaving its `from` square.
-* Add the weights of the piece arriving at its `to` square.
-* Subtract the weights of any `captured` piece.
-
-The feature index for any piece is calculated based on the king's bucket, the piece index, and the mirrored square:
 `Feature Index = (King Bucket * 768) + (Piece Index * 64) + Mirrored Square`
 
-*Note: The entire accumulator for a side is only refreshed from scratch if the King moves to a different bucket or its horizontal mirror mask changes. Otherwise, king moves within the same bucket are treated as normal fast incremental updates.*
+A full accumulator refresh for a side is only triggered when its king moves to a different bucket or crosses the mirroring boundary.
 
----
+## Quantization & Evaluation
 
-## 🧮 Quantization & Activation
+All inference runs in integer arithmetic using SIMD (AVX2 / NEON) with a scalar fallback.
 
-To maximize Nodes Per Second (NPS), all floating-point math is eliminated during search. The network uses **8-bit Quantization** where factor Q = 256.
+- **Constants:** `QA = 255`, `QB = 64`, `SCALE = 400`
+- **Activation:** Squared Clipped ReLU (`SCReLU`) applied to HL1 values during the output dot product (`screlu_dot`).
+- **Scoring:** The accumulated integer output is scaled to centipawns:
 
-All weights and biases across all layers are quantized to `i16`. During forward propagation, the dot products are shifted to avoid overflow, ensuring the engine can utilize fast SIMD (AVX2 and NEON) integer instructions.
+$$Score = \frac{Output \times SCALE}{QA \times QB}$$
 
-**Activation Function:**
-Between layers, Roxie uses a SIMD-optimized **SCReLU (Squared Clipped ReLU)** activation function. The intermediate values are clamped between 0 and Q (256), squared, and then bit-shifted appropriately.
+## Binary Format (`blaze.nnue`)
 
-**Centipawn Scaling:**
-The final output layer produces an integer which is converted to a float and divided by Q. This value is mathematically scaled back into a human-readable centipawn score using a linear multiplier of 400.0:
-$$Score = \left( \frac{Output}{Q} \right) \times 400.0$$
+1. **Magic Header:** 8-byte header to validate format and architecture compatibility.
+2. **HL1 Weights:** `12288 * 1024` (`i16`)
+3. **HL1 Biases:** `1024` (`i16`)
+4. **Output Weights:** `2048 * 8` (`i16`)
+5. **Output Biases:** `8` (`i16`)
 
----
+## Build & Asset Management
 
-## 📦 Binary Format (`blaze.nnue`)
+`*.nnue` files are excluded from Git. `build.rs` handles fetching and verifying `blaze.nnue` via `curl` and SHA-256 checksum on build:
 
-The pre-trained network is packed into a raw binary file for instant loading on engine startup. 
-
-**Structure:**
-1.  **Magic Header:** 8 bytes `BLAZE_V#` to validate the file format.
-2.  **HL1:** Weights (`6144 * 256` of `i16`) followed by Biases (`256` of `i16`).
-3.  **HL2:** Weights (`512 * 16` of `i16`) followed by Biases (`16` of `i16`).
-4.  **HL3:** Weights (`16 * 16` of `i16`) followed by Biases (`16` of `i16`).
-5.  **Output:** Weights (`16 * 1` of `i16`) followed by Biases (`1` of `i16`).
-
----
+- **Default / `embed-nnue`:** Downloads and verifies `blaze.nnue` if missing or mismatched, then embeds it into the binary.
+- **External loading (`--no-default-features`):** Verifies `blaze.nnue` beside the repository root for runtime loading.

@@ -13,12 +13,11 @@ use crate::{
     items::{Color, Move, MoveFlag, Piece, Undo},
 };
 
-pub const INPUT: usize = 6144;
-pub const HL1: usize = 256;
-pub const HL2: usize = 16;
-pub const HL3: usize = 16;
-pub const OUTPUT: usize = 1;
-pub const MAGIC: &[u8; 8] = b"BLAZE_V#";
+pub const NUM_BUCKETS: usize = 16;
+pub const INPUT: usize = 768 * NUM_BUCKETS;
+pub const HL1: usize = 1024;
+pub const OUTPUT_BUCKETS: usize = 8;
+pub const MAGIC: &[u8; 8] = b"BLAZE_V$";
 
 #[cfg(feature = "embed-nnue")]
 pub const NN_DATA: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/blaze.nnue"));
@@ -26,19 +25,21 @@ pub const NN_DATA: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/
 #[cfg(not(feature = "embed-nnue"))]
 pub const NN_PATH: &str = "blaze.nnue";
 
-pub const QP: i32 = 8;
-pub const Q: f32 = (1 << QP) as f32; // 256.0
+pub const QA: i16 = 255;
+pub const QB: i16 = 64;
+pub const QAB: i32 = (QA as i32) * (QB as i32);
+pub const SCALE: i32 = 400;
 
 #[rustfmt::skip]
 pub const KING_BUCKETS: [usize; 64] = [
-    0, 0, 1, 1, 1, 1, 0, 0,
-    0, 0, 1, 1, 1, 1, 0, 0,
-    2, 2, 3, 3, 3, 3, 2, 2,
-    2, 2, 3, 3, 3, 3, 2, 2,
-    4, 4, 5, 5, 5, 5, 4, 4,
-    4, 4, 5, 5, 5, 5, 4, 4,
-    6, 6, 7, 7, 7, 7, 6, 6,
-    6, 6, 7, 7, 7, 7, 6, 6,
+     0,  1,  2,  3,  3,  2,  1,  0,
+     4,  5,  6,  7,  7,  6,  5,  4,
+     8,  8,  9,  9,  9,  9,  8,  8,
+    10, 10, 11, 11, 11, 11, 10, 10,
+    12, 12, 13, 13, 13, 13, 12, 12,
+    12, 12, 13, 13, 13, 13, 12, 12,
+    14, 14, 15, 15, 15, 15, 14, 14,
+    14, 14, 15, 15, 15, 15, 14, 14,
 ];
 
 #[rustfmt::skip]
@@ -87,12 +88,6 @@ pub struct Network {
 
     w2: Vec<i16>,
     b2: Vec<i16>,
-
-    w3: Vec<i16>,
-    b3: Vec<i16>,
-
-    w4: Vec<i16>,
-    b4: Vec<i16>,
 }
 
 impl Network {
@@ -112,16 +107,21 @@ impl Network {
             i16_data
         };
 
-        Network {
-            w1: read_i16(INPUT * HL1),
-            b1: read_i16(HL1),
-            w2: read_i16(HL1 * 2 * HL2),
-            b2: read_i16(HL2),
-            w3: read_i16(HL2 * HL3),
-            b3: read_i16(HL3),
-            w4: read_i16(HL3 * OUTPUT),
-            b4: read_i16(OUTPUT),
-        }
+        let w1 = read_i16(INPUT * HL1);
+        let b1 = read_i16(HL1);
+        let w2 = read_i16(HL1 * 2 * OUTPUT_BUCKETS);
+        let b2 = read_i16(OUTPUT_BUCKETS);
+
+        let max_w2 = w2.iter().map(|&w| (w as i32).abs()).max().unwrap_or(0);
+        assert!(max_w2 <= 128, "w2 max|w|={max_w2} > 128 would overflow QA={QA} mullo_epi16!");
+
+        Network { w1, b1, w2, b2 }
+    }
+
+    #[inline(always)]
+    pub fn output_bucket(piece_count: usize) -> usize {
+        const OUTPUT_DIVISOR: usize = 32usize.div_ceil(OUTPUT_BUCKETS);
+        (piece_count.saturating_sub(2) / OUTPUT_DIVISOR).min(OUTPUT_BUCKETS - 1)
     }
 
     #[inline(always)]
@@ -149,10 +149,7 @@ impl Network {
             let mut piece_bb = bitboard;
             while let Some(sq) = pop_lsb(&mut piece_bb) {
                 let feat = Network::feature_w(idx, sq, wk_sq);
-                let offset = feat * HL1;
-                for i in 0..HL1 {
-                    acc[i] += self.w1[offset + i];
-                }
+                Network::apply_single_update(&mut acc, &self.w1, feat, false);
             }
         }
         acc
@@ -166,10 +163,7 @@ impl Network {
             let mut piece_bb = bitboard;
             while let Some(sq) = pop_lsb(&mut piece_bb) {
                 let feat = Network::feature_b(idx, sq, bk_sq);
-                let offset = feat * HL1;
-                for i in 0..HL1 {
-                    acc[i] += self.w1[offset + i];
-                }
+                Network::apply_single_update(&mut acc, &self.w1, feat, false);
             }
         }
         acc
@@ -255,20 +249,18 @@ impl Network {
         }
     }
 
-    pub fn eval_with_acc(&self, buf: &mut EvalBuf, acc: &[i16]) -> f32 {
-        buf.fc1.copy_from_slice(acc);
+    #[inline(always)]
+    fn finalize_eval(&self, dot: i64, ob: usize) -> f32 {
+        let mut out = dot / (QA as i64);
+        out += self.b2[ob] as i64;
+        ((out * (SCALE as i64)) / (QAB as i64)) as f32
+    }
 
-        Network::screlu(&mut buf.fc1);
-
-        Network::process_layer(&buf.fc1, &mut buf.fc2, &self.w2, &self.b2, true);
-        Network::screlu(&mut buf.fc2);
-
-        Network::process_layer(&buf.fc2, &mut buf.fc3, &self.w3, &self.b3, true);
-        Network::screlu(&mut buf.fc3);
-
-        Network::process_layer(&buf.fc3, &mut buf.fc4, &self.w4, &self.b4, true);
-
-        (buf.fc4[0] as f32 / Q) * 400.0
+    pub fn eval_with_acc(&self, acc: &[i16], piece_count: usize) -> f32 {
+        let ob = Network::output_bucket(piece_count);
+        let w_offset = ob * HL1 * 2;
+        let dot = Network::screlu_dot(&acc[..HL1 * 2], &self.w2[w_offset..w_offset + HL1 * 2]);
+        self.finalize_eval(dot, ob)
     }
 
     pub fn evaluate(&self, board: &Board) -> f32 {
@@ -286,293 +278,147 @@ impl Network {
         let bb_bucket = KING_BUCKETS[bk_sq_flip];
         let b_mask = MIRROR_MASK[bk_sq_flip] as usize;
 
-        let mut w_acc = self.b1.clone();
-        let mut b_acc = self.b1.clone();
+        let mut w_acc = [0i16; HL1];
+        let mut b_acc = [0i16; HL1];
+        w_acc.copy_from_slice(&self.b1);
+        b_acc.copy_from_slice(&self.b1);
+
+        let mut piece_count = 0usize;
 
         // building accumulators
         for (idx, &bitboard) in bb.iter().enumerate() {
+            piece_count += bitboard.count_ones() as usize;
             let mut piece_bb = bitboard;
             while let Some(sq) = pop_lsb(&mut piece_bb) {
                 // --- White Perspective ---
                 let w_sq = sq ^ w_mask;
                 let w_idx = wb * 768 + idx * 64 + w_sq;
-
-                let w_weights = &self.w1[w_idx * HL1..(w_idx + 1) * HL1];
-                for i in 0..HL1 {
-                    w_acc[i] += w_weights[i];
-                }
+                Network::apply_single_update(&mut w_acc, &self.w1, w_idx, false);
 
                 // --- Black Perspective ---
                 let b_idx = (idx + 6) % 12;
                 let b_sq = (sq ^ 56) ^ b_mask;
                 let b_feat_idx = bb_bucket * 768 + b_idx * 64 + b_sq;
-
-                let b_weights = &self.w1[b_feat_idx * HL1..(b_feat_idx + 1) * HL1];
-                for i in 0..HL1 {
-                    b_acc[i] += b_weights[i];
-                }
+                Network::apply_single_update(&mut b_acc, &self.w1, b_feat_idx, false);
             }
         }
 
-        let mut buf = EvalBuf::new();
+        let ob = Network::output_bucket(piece_count);
+        let w_offset = ob * HL1 * 2;
+        let w = &self.w2[w_offset..w_offset + HL1 * 2];
+
         let is_white = board.side_to_move() == Color::White;
-        if is_white {
-            buf.fc1[..HL1].copy_from_slice(&w_acc);
-            buf.fc1[HL1..].copy_from_slice(&b_acc);
+        let dot = if is_white {
+            Network::screlu_dot(&w_acc, &w[..HL1]) + Network::screlu_dot(&b_acc, &w[HL1..])
         } else {
-            buf.fc1[..HL1].copy_from_slice(&b_acc);
-            buf.fc1[HL1..].copy_from_slice(&w_acc);
+            Network::screlu_dot(&b_acc, &w[..HL1]) + Network::screlu_dot(&w_acc, &w[HL1..])
         };
 
-        Network::screlu(&mut buf.fc1);
-
-        Network::process_layer(&buf.fc1, &mut buf.fc2, &self.w2, &self.b2, true);
-        Network::screlu(&mut buf.fc2);
-
-        Network::process_layer(&buf.fc2, &mut buf.fc3, &self.w3, &self.b3, true);
-        Network::screlu(&mut buf.fc3);
-
-        Network::process_layer(&buf.fc3, &mut buf.fc4, &self.w4, &self.b4, true);
-
-        (buf.fc4[0] as f32 / Q) * 400.0
+        self.finalize_eval(dot, ob)
     }
 
     // SIMD SCReLU
     #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
-    pub fn screlu(layer: &mut [i16]) {
-        unsafe { Self::screlu_avx2(layer) };
+    pub fn screlu_dot(acc: &[i16], weight: &[i16]) -> i64 {
+        assert_eq!(acc.len(), weight.len());
+        unsafe { Self::screlu_dot_avx2(acc, weight) }
     }
 
     #[cfg(target_arch = "aarch64")]
-    pub fn screlu(layer: &mut [i16]) {
-        unsafe { Self::screlu_neon(layer) };
+    pub fn screlu_dot(acc: &[i16], weight: &[i16]) -> i64 {
+        assert_eq!(acc.len(), weight.len());
+        unsafe { Self::screlu_dot_neon(acc, weight) }
     }
 
     #[cfg(not(any(
         all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
-    pub fn screlu(layer: &mut [i16]) {
-        Self::screlu_scalar(layer);
-    }
-
-    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
-    #[target_feature(enable = "avx2")]
-    unsafe fn screlu_avx2(layer: &mut [i16]) {
-        unsafe {
-            let len = layer.len();
-            let mut i = 0;
-            let v_min = _mm256_setzero_si256();
-            let v_max = _mm256_set1_epi16(Q as i16);
-
-            while i + 16 <= len {
-                let ptr = layer.as_mut_ptr().add(i);
-                let mut v = _mm256_loadu_si256(ptr as *const __m256i);
-
-                v = _mm256_max_epi16(v, v_min);
-                v = _mm256_min_epi16(v, v_max);
-
-                let v_lo = _mm256_cvtepi16_epi32(_mm256_castsi256_si128(v));
-                let v_hi = _mm256_cvtepi16_epi32(_mm256_extracti128_si256(v, 1));
-
-                let sq_lo = _mm256_mullo_epi32(v_lo, v_lo);
-                let sq_hi = _mm256_mullo_epi32(v_hi, v_hi);
-
-                let sh_lo = _mm256_srai_epi32(sq_lo, 8);
-                let sh_hi = _mm256_srai_epi32(sq_hi, 8);
-
-                let packed = _mm256_packs_epi32(sh_lo, sh_hi);
-                let res = _mm256_permute4x64_epi64(packed, 0xD8);
-
-                _mm256_storeu_si256(ptr as *mut __m256i, res);
-                i += 16;
-            }
-
-            while i < len {
-                let u = (*layer.get_unchecked(i) as i32).clamp(0, Q as i32);
-                *layer.get_unchecked_mut(i) = ((u * u) >> QP) as i16;
-                i += 1;
-            }
-        }
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    unsafe fn screlu_neon(layer: &mut [i16]) {
-        unsafe {
-            let len = layer.len();
-            let mut i = 0;
-            let v_min = vdupq_n_s16(0);
-            let v_max = vdupq_n_s16(Q as i16);
-
-            while i + 8 <= len {
-                let ptr = layer.as_mut_ptr().add(i);
-                let mut v = vld1q_s16(ptr);
-
-                v = vmaxq_s16(v, v_min);
-                v = vminq_s16(v, v_max);
-
-                let v_lo = vmovl_s16(vget_low_s16(v));
-                let v_hi = vmovl_s16(vget_high_s16(v));
-
-                let sq_lo = vmulq_s32(v_lo, v_lo);
-                let sq_hi = vmulq_s32(v_hi, v_hi);
-
-                let sh_lo = vshrq_n_s32::<8>(sq_lo);
-                let sh_hi = vshrq_n_s32::<8>(sq_hi);
-
-                let res = vcombine_s16(vqmovn_s32(sh_lo), vqmovn_s32(sh_hi));
-                vst1q_s16(ptr, res);
-
-                i += 8;
-            }
-            while i < len {
-                let u = (*layer.get_unchecked(i) as i32).clamp(0, Q as i32);
-                *layer.get_unchecked_mut(i) = ((u * u) >> QP) as i16;
-                i += 1;
-            }
-        }
-    }
-
-    #[cfg(not(any(
-        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
-        target_arch = "aarch64"
-    )))]
-    fn screlu_scalar(layer: &mut [i16]) {
-        let q_int = Q as i32;
-        let len = layer.len();
-        let mut idx = 0;
-        while idx < len {
-            unsafe {
-                let u = (*layer.get_unchecked(idx) as i32).clamp(0, q_int);
-                *layer.get_unchecked_mut(idx) = ((u * u) >> QP) as i16;
-            }
-            idx += 1;
-        }
+    pub fn screlu_dot(acc: &[i16], weight: &[i16]) -> i64 {
+        assert_eq!(acc.len(), weight.len());
+        Self::screlu_dot_scalar(acc, weight)
     }
 
     // SIMD LINEAR LAYER
     #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
-    pub fn process_layer(
-        inp_layer: &[i16],
-        out_layer: &mut [i16],
-        weight: &[i16],
-        bias: &[i16],
-        to_quantize: bool,
-    ) {
-        unsafe { Self::process_layer_avx2(inp_layer, out_layer, weight, bias, to_quantize) }
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    pub fn process_layer(
-        inp_layer: &[i16],
-        out_layer: &mut [i16],
-        weight: &[i16],
-        bias: &[i16],
-        to_quantize: bool,
-    ) {
-        unsafe { Self::process_layer_neon(inp_layer, out_layer, weight, bias, to_quantize) }
-    }
-
-    #[cfg(not(any(
-        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
-        target_arch = "aarch64"
-    )))]
-    pub fn process_layer(
-        inp_layer: &[i16],
-        out_layer: &mut [i16],
-        weight: &[i16],
-        bias: &[i16],
-        to_quantize: bool,
-    ) {
-        Self::process_layer_scalar(inp_layer, out_layer, weight, bias, to_quantize)
-    }
-
-    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
     #[target_feature(enable = "avx2")]
-    unsafe fn process_layer_avx2(
-        inp_layer: &[i16],
-        out_layer: &mut [i16],
-        weight: &[i16],
-        bias: &[i16],
-        to_quantize: bool,
-    ) {
-        let input_len = inp_layer.len();
-        let out_len = bias.len();
-
+    unsafe fn screlu_dot_avx2(acc: &[i16], weight: &[i16]) -> i64 {
         unsafe {
-            for neuron_idx in 0..out_len {
-                let w_offset = neuron_idx * input_len;
-                let mut i = 0;
-                let mut acc = _mm256_setzero_si256();
+            let len = acc.len();
+            let mut i = 0;
+            let v_min = _mm256_setzero_si256();
+            let v_max = _mm256_set1_epi16(QA);
+            let mut sum = _mm256_setzero_si256();
 
-                while i + 16 <= input_len {
-                    let inp = _mm256_loadu_si256(inp_layer.as_ptr().add(i) as *const __m256i);
-                    let w = _mm256_loadu_si256(weight.as_ptr().add(w_offset + i) as *const __m256i);
+            while i + 16 <= len {
+                let x = _mm256_loadu_si256(acc.as_ptr().add(i) as *const __m256i);
+                let w = _mm256_loadu_si256(weight.as_ptr().add(i) as *const __m256i);
 
-                    let prod = _mm256_madd_epi16(inp, w);
-                    acc = _mm256_add_epi32(acc, prod);
-                    i += 16;
-                }
+                let clamped = _mm256_min_epi16(_mm256_max_epi16(x, v_min), v_max);
+                let prod = _mm256_mullo_epi16(clamped, w);
+                let sq_w = _mm256_madd_epi16(prod, clamped);
+                sum = _mm256_add_epi32(sum, sq_w);
 
-                let acc_128 =
-                    _mm_add_epi32(_mm256_castsi256_si128(acc), _mm256_extracti128_si256(acc, 1));
-                let mut sums = [0i32; 4];
-                _mm_storeu_si128(sums.as_mut_ptr() as *mut __m128i, acc_128);
-                let mut dot = sums[0] + sums[1] + sums[2] + sums[3];
-
-                while i < input_len {
-                    dot += (*inp_layer.get_unchecked(i) as i32)
-                        * (*weight.get_unchecked(w_offset + i) as i32);
-                    i += 1;
-                }
-
-                let b = *bias.get_unchecked(neuron_idx) as i32;
-                let val = b + if to_quantize { (dot + (1 << (QP - 1))) >> QP } else { dot };
-
-                *out_layer.get_unchecked_mut(neuron_idx) = val.clamp(-32768, 32767) as i16;
+                i += 16;
             }
+
+            let mut sums = [0i32; 8];
+            _mm256_storeu_si256(sums.as_mut_ptr() as *mut __m256i, sum);
+            let mut dot: i64 = 0;
+            for s in sums {
+                dot += s as i64;
+            }
+
+            while i < len {
+                let c = (*acc.get_unchecked(i) as i32).clamp(0, QA as i32);
+                let w = *weight.get_unchecked(i) as i32;
+                dot += (c * c * w) as i64;
+                i += 1;
+            }
+
+            dot
         }
     }
 
     #[cfg(target_arch = "aarch64")]
-    unsafe fn process_layer_neon(
-        inp_layer: &[i16],
-        out_layer: &mut [i16],
-        weight: &[i16],
-        bias: &[i16],
-        to_quantize: bool,
-    ) {
-        let input_len = inp_layer.len();
-        let out_len = bias.len();
-
+    unsafe fn screlu_dot_neon(acc: &[i16], weight: &[i16]) -> i64 {
         unsafe {
-            for neuron_idx in 0..out_len {
-                let w_offset = neuron_idx * input_len;
-                let mut i = 0;
-                let mut acc = vdupq_n_s32(0);
+            let len = acc.len();
+            let mut i = 0;
+            let v_min = vdupq_n_s16(0);
+            let v_max = vdupq_n_s16(QA);
+            let mut sum_lo = vdupq_n_s32(0);
+            let mut sum_hi = vdupq_n_s32(0);
 
-                while i + 8 <= input_len {
-                    let inp = vld1q_s16(inp_layer.as_ptr().add(i));
-                    let w = vld1q_s16(weight.as_ptr().add(w_offset + i));
+            while i + 8 <= len {
+                let x = vld1q_s16(acc.as_ptr().add(i));
+                let w = vld1q_s16(weight.as_ptr().add(i));
 
-                    acc = vmlal_s16(acc, vget_low_s16(inp), vget_low_s16(w));
-                    acc = vmlal_high_s16(acc, inp, w);
+                let clamped = vminq_s16(vmaxq_s16(x, v_min), v_max);
+                let prod = vmulq_s16(clamped, w);
+                sum_lo = vmlal_s16(sum_lo, vget_low_s16(prod), vget_low_s16(clamped));
+                sum_hi = vmlal_high_s16(sum_hi, prod, clamped);
 
-                    i += 8;
-                }
-
-                let mut dot = vaddvq_s32(acc);
-
-                while i < input_len {
-                    dot += (*inp_layer.get_unchecked(i) as i32)
-                        * (*weight.get_unchecked(w_offset + i) as i32);
-                    i += 1;
-                }
-
-                let b = *bias.get_unchecked(neuron_idx) as i32;
-                let val = b + if to_quantize { (dot + (1 << (QP - 1))) >> QP } else { dot };
-                *out_layer.get_unchecked_mut(neuron_idx) = val.clamp(-32768, 32767) as i16;
+                i += 8;
             }
+
+            let mut lo_arr = [0i32; 4];
+            let mut hi_arr = [0i32; 4];
+            vst1q_s32(lo_arr.as_mut_ptr(), sum_lo);
+            vst1q_s32(hi_arr.as_mut_ptr(), sum_hi);
+            let mut dot: i64 = 0;
+            for k in 0..4 {
+                dot += lo_arr[k] as i64 + hi_arr[k] as i64;
+            }
+
+            while i < len {
+                let c = (*acc.get_unchecked(i) as i32).clamp(0, QA as i32);
+                let w = *weight.get_unchecked(i) as i32;
+                dot += (c * c * w) as i64;
+                i += 1;
+            }
+
+            dot
         }
     }
 
@@ -580,33 +426,19 @@ impl Network {
         all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
         target_arch = "aarch64"
     )))]
-    fn process_layer_scalar(
-        inp_layer: &[i16],
-        out_layer: &mut [i16],
-        weight: &[i16],
-        bias: &[i16],
-        to_quantize: bool,
-    ) {
-        let input_len = inp_layer.len();
-        let out_len = bias.len();
-
-        for neuron_idx in 0..out_len {
-            let mut dot: i32 = 0;
-            let w_offset = neuron_idx * input_len;
-
+    fn screlu_dot_scalar(acc: &[i16], weight: &[i16]) -> i64 {
+        let len = acc.len();
+        let mut dot: i64 = 0;
+        let mut i = 0;
+        while i < len {
             unsafe {
-                for i in 0..input_len {
-                    let inp = *inp_layer.get_unchecked(i) as i32;
-                    let w = *weight.get_unchecked(w_offset + i) as i32;
-                    dot += inp * w;
-                }
-
-                let b = *bias.get_unchecked(neuron_idx) as i32;
-                let val = b + if to_quantize { (dot + (1 << (QP - 1))) >> QP } else { dot };
-
-                *out_layer.get_unchecked_mut(neuron_idx) = val.clamp(-32768, 32767) as i16;
+                let c = (*acc.get_unchecked(i) as i32).clamp(0, QA as i32);
+                let w = *weight.get_unchecked(i) as i32;
+                dot += (c * c * w) as i64;
             }
+            i += 1;
         }
+        dot
     }
 }
 
@@ -723,18 +555,5 @@ impl Engine {
 
     pub fn update_nnue_null_move(&mut self, ply: usize) {
         *self.accumulators.get_mut(ply + 1) = *self.accumulators.get(ply);
-    }
-}
-
-pub struct EvalBuf {
-    fc1: [i16; HL1 * 2],
-    fc2: [i16; HL2],
-    fc3: [i16; HL3],
-    fc4: [i16; OUTPUT],
-}
-
-impl EvalBuf {
-    pub fn new() -> EvalBuf {
-        EvalBuf { fc1: [0; HL1 * 2], fc2: [0; HL2], fc3: [0; HL3], fc4: [0; OUTPUT] }
     }
 }

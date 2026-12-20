@@ -7,7 +7,7 @@ use crate::{
     board::Board,
     r#const::{BLACK, MAX_PLY, WHITE},
     items::{GameHistory, Move, Piece, PieceInfo},
-    network::{EvalBuf, HL1, NETWORK},
+    network::{HL1, NETWORK},
     param,
     search::{MAX_HISTORY, SearchInfo, SearchLimits},
     tt::TranspositionTable,
@@ -45,7 +45,6 @@ pub struct Engine {
 
     pub killers: Killers,
 
-    pub eval_buf: EvalBuf,
     pub accumulators: Accumulators,
 
     pub thread_id: u16,
@@ -73,7 +72,6 @@ impl Engine {
             correction_history: CorrectionHistory::new(),
             killers: Killers::new(),
 
-            eval_buf: EvalBuf::new(),
             accumulators: Accumulators::new(),
 
             thread_id: 0,
@@ -133,7 +131,6 @@ impl Engine {
             correction_history: CorrectionHistory::new(),
             killers: Killers::new(),
 
-            eval_buf: EvalBuf::new(),
             accumulators: Accumulators::new(),
 
             thread_id,
@@ -154,7 +151,6 @@ impl Engine {
         self.capture_history = CaptureHistory::new();
         self.correction_history = CorrectionHistory::new();
         self.killers = Killers::new();
-        self.eval_buf = EvalBuf::new();
         self.accumulators = Accumulators::new();
 
         if self.thread_id == 0 {
