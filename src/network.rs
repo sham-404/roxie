@@ -21,7 +21,7 @@ pub const OUTPUT: usize = 1;
 pub const MAGIC: &[u8; 8] = b"BLAZE_V#";
 
 #[cfg(feature = "embed-nnue")]
-pub const NN_DATA: &[u8] = include_bytes!("blaze.nnue");
+pub const NN_DATA: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/blaze.nnue"));
 
 #[cfg(not(feature = "embed-nnue"))]
 pub const NN_PATH: &str = "blaze.nnue";
