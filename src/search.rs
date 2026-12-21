@@ -779,7 +779,6 @@ impl Engine {
             tt_depth,
             tt_score,
             tt_flag,
-            beta,
         ) {
             Ok(se_extension) => se_extension,
             Err(score) => return score,
@@ -1709,11 +1708,13 @@ impl Engine {
         tt_depth: u16,
         tt_score: i16,
         tt_flag: TTFlag,
-        beta: i16,
     ) -> Result<i32, i16> {
         let SearchParams {
             depth,
+            alpha,
+            beta,
             ply,
+            extension,
             prev_move,
             prev_piece,
             prev2_move,
@@ -1726,6 +1727,7 @@ impl Engine {
             ..
         } = params;
         let mut se_extension = 0i32;
+        let is_non_pv = alpha + 1 == beta;
 
         // Only trigger on high depths, when we aren't already doing a singular search,
         // when we have a valid TT move, and when the TT depth is sufficient.
@@ -1738,17 +1740,22 @@ impl Engine {
             && tt_score.abs() < MATE_IN_MAX_PLY
         // Don't extend mates
         {
-            let singular_margin = depth as i16 * param!(SING_MARGIN_PER_DEPTH);
-            let singular_beta = (tt_score - singular_margin).max(-MATE + 1);
+            let singular_margin =
+                param!(SING_MARGIN_BASE) + depth as i16 * param!(SING_MARGIN_PER_DEPTH);
+            let singular_beta = (tt_score - singular_margin).max(-MATE);
 
-            // Zero-window search at reduced depth, excluding the TT move
+            // Zero-window verification search at reduced depth, excluding the TT move.
+            // Use the child depth (`depth - 1`) as the basis, matching how the normal
+            // search consumes one ply before recursing.
             let se_score = self.negamax(
                 SearchParams {
-                    depth: depth / param!(SING_DEPTH_DIV),
+                    depth: (depth - 1) / param!(SING_DEPTH_DIV),
                     alpha: singular_beta - 1,
                     beta: singular_beta,
                     ply,
-                    extension: 0,
+                    // This search is at the same ply, not a child, so preserve the
+                    // current check-extension counter instead of resetting it.
+                    extension,
                     prev_move,
                     prev_piece,
                     prev2_move,
@@ -1772,18 +1779,24 @@ impl Engine {
             if se_score < singular_beta {
                 se_extension = param!(SING_EXT_1);
 
-                if se_score < singular_beta - param!(SING_DOUBLE_MARGIN) {
+                // Double extensions are only used at non-PV nodes. Extending the
+                // PV twice can cause search explosions along the principal line.
+                if is_non_pv && se_score < singular_beta - param!(SING_DOUBLE_MARGIN) {
                     se_extension = param!(SING_EXT_2);
                 }
+            } else if singular_beta >= beta {
+                // Multi-cut pruning: the expected fail-high TT move is not
+                // singular and another move also reaches beta.
+                return Err(singular_beta);
+            } else if se_score >= beta && se_score.abs() < MATE_IN_MAX_PLY {
+                // The reduced search without the TT move also failed high over
+                // the original beta, so the TT move is not singular. Return the
+                // soft bound without searching the whole subtree.
+                return Err(se_score);
             } else {
-                // beta cutoff
-                if singular_beta >= beta {
-                    return Err(singular_beta);
-                }
-
-                // there are multiple good moves, so we no need to
-                // search the tt deep
-                se_extension = -1;
+                // There are multiple good moves, so don't search the TT move as
+                // deeply. This lets alternatives catch up to it.
+                se_extension = param!(SING_NEG_EXT);
             }
         }
 
@@ -1905,7 +1918,6 @@ impl Engine {
                 }
             }
         }
-        //// ProbCut (Probablistic Cut)
 
         None
     }

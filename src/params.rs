@@ -335,13 +335,15 @@ define_tunables! {
     PC_REDUCE_LARGE: u16 = 3, 0, 10;
 
     // Singular Extensions
-    SING_MIN_DEPTH: u16 = 11, 1, 30;
+    SING_MIN_DEPTH: u16 = 5, 1, 30;
     SING_TT_MARGIN: u16 = 2, 0, 10;
+    SING_MARGIN_BASE: i16 = 0, 0, 100;
     SING_MARGIN_PER_DEPTH: i16 = 2, 0, 20;
     SING_DEPTH_DIV: u16 = 2, 1, 10;
-    SING_DOUBLE_MARGIN: i16 = 35, 0, 200;
+    SING_DOUBLE_MARGIN: i16 = 60, 0, 200;
     SING_EXT_1: i32 = 1, 0, 10;
-    SING_EXT_2: i32 = 1, 0, 10;
+    SING_EXT_2: i32 = 2, 0, 10;
+    SING_NEG_EXT: i32 = -1, -10, 0;
 
     // Late Move Pruning (LMP)
     LMP_BASE: usize = 4, 0, 100;
