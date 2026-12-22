@@ -8,6 +8,7 @@ use crate::{
     items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo},
     magics::{get_bishop_move_bits, get_rook_move_bits},
     move_pick::MovePicker,
+    network::NETWORK,
     param,
     syzygy::{
         tb_hash::TB_HASH,
@@ -84,7 +85,9 @@ impl Engine {
         info.tb_pieces_limit = tbprobe::PROBE_MAX_PIECES.load(Ordering::Relaxed);
 
         self.killers = Killers::new();
-        self.accumulators.setup(&self.board);
+        if let Some(nn) = NETWORK.get() {
+            self.finny_table.refresh_both(nn, &self.board, self.accumulators.get_mut(0));
+        }
 
         let mut last_complete_info = info.clone();
 
@@ -93,9 +96,7 @@ impl Engine {
         let mut tb_root_moves = TbRootMoves { moves: Vec::with_capacity(256) };
         let mut best_root_tb_mv = Move::NULL;
 
-        if piece_count <= info.tb_pieces_limit
-            && !self.board.get_castling_rights().has_rights()
-        {
+        if piece_count <= info.tb_pieces_limit && !self.board.get_castling_rights().has_rights() {
             // Use rule50 = true, has_repeated = false (assuming no repetitions at root)
             if tbprobe::root_probe_dtz(&mut self.board, false, true, &mut tb_root_moves) {
                 info.tb_hits += 1;

@@ -14,6 +14,8 @@ use crate::{
 };
 
 pub const NUM_BUCKETS: usize = 16;
+pub const NUM_MIRRORS: usize = 2;
+pub const NUM_FINNY_ENTRIES: usize = 2 * NUM_MIRRORS * NUM_BUCKETS;
 pub const INPUT: usize = 768 * NUM_BUCKETS;
 pub const HL1: usize = 1024;
 pub const OUTPUT_BUCKETS: usize = 8;
@@ -82,6 +84,141 @@ pub fn init_nn() {
     });
 }
 
+#[repr(C, align(64))]
+pub struct FinnyEntry {
+    acc: [i16; HL1],
+    bitboards: [u64; 12],
+    initialized: bool,
+}
+
+pub struct FinnyTable {
+    entries: Box<[FinnyEntry; NUM_FINNY_ENTRIES]>,
+}
+
+impl FinnyTable {
+    pub fn new() -> Self {
+        let mut entries = Vec::with_capacity(NUM_FINNY_ENTRIES);
+        for _ in 0..NUM_FINNY_ENTRIES {
+            entries.push(FinnyEntry {
+                acc: [0i16; HL1],
+                bitboards: [0u64; 12],
+                initialized: false,
+            });
+        }
+        let entries: Box<[FinnyEntry; NUM_FINNY_ENTRIES]> =
+            entries.into_boxed_slice().try_into().ok().expect("FinnyTable entry count mismatch");
+        Self { entries }
+    }
+
+    #[inline(always)]
+    fn entry_index(color: usize, mirror: usize, bucket: usize) -> usize {
+        debug_assert!(color < 2);
+        debug_assert!(mirror < NUM_MIRRORS);
+        debug_assert!(bucket < NUM_BUCKETS);
+        (color * NUM_MIRRORS + mirror) * NUM_BUCKETS + bucket
+    }
+
+    #[inline(always)]
+    pub fn refresh_white(
+        &mut self,
+        nn: &Network,
+        board: &Board,
+        w_king: usize,
+        out_acc: &mut [i16; HL1],
+    ) {
+        self.refresh_perspective::<false>(nn, board, w_king, out_acc);
+    }
+
+    #[inline(always)]
+    pub fn refresh_black(
+        &mut self,
+        nn: &Network,
+        board: &Board,
+        b_king: usize,
+        out_acc: &mut [i16; HL1],
+    ) {
+        self.refresh_perspective::<true>(nn, board, b_king, out_acc);
+    }
+
+    pub fn refresh_both(&mut self, nn: &Network, board: &Board, out_acc: &mut [[i16; HL1]; 2]) {
+        let mut wk_bb = board.bb(Piece::WHITE | Piece::KING);
+        let mut bk_bb = board.bb(Piece::BLACK | Piece::KING);
+        let w_king = pop_lsb(&mut wk_bb).expect("No king present!");
+        let b_king = pop_lsb(&mut bk_bb).expect("No king present!");
+
+        self.refresh_white(nn, board, w_king, &mut out_acc[WHITE]);
+        self.refresh_black(nn, board, b_king, &mut out_acc[BLACK]);
+    }
+
+    #[inline(always)]
+    fn refresh_perspective<const IS_BLACK: bool>(
+        &mut self,
+        nn: &Network,
+        board: &Board,
+        king_sq: usize,
+        out_acc: &mut [i16; HL1],
+    ) {
+        let k_sq_pov = if IS_BLACK { king_sq ^ 56 } else { king_sq };
+        let bucket = KING_BUCKETS[k_sq_pov];
+        let mirror_mask = MIRROR_MASK[k_sq_pov] as usize;
+        debug_assert!(mirror_mask == 0 || mirror_mask == 7);
+        let mirror = usize::from(mirror_mask != 0);
+        let color = if IS_BLACK { BLACK } else { WHITE };
+
+        let entry = &mut self.entries[Self::entry_index(color, mirror, bucket)];
+
+        if !entry.initialized {
+            entry.acc.copy_from_slice(&nn.b1);
+            entry.bitboards = [0u64; 12];
+            entry.initialized = true;
+        }
+
+        const BUF_CAP: usize = 32;
+        let mut added = [0usize; BUF_CAP];
+        let mut removed = [0usize; BUF_CAP];
+        let mut add_cnt = 0usize;
+        let mut rem_cnt = 0usize;
+
+        let bucket_base = bucket * 768;
+        let bb = board.get_bb();
+        debug_assert_eq!(bb.len(), 12);
+
+        for (piece_idx, &cur_bb) in bb.iter().enumerate() {
+            let prev_bb = entry.bitboards[piece_idx];
+            if cur_bb == prev_bb {
+                continue;
+            }
+
+            let pov_piece_idx = if IS_BLACK { (piece_idx + 6) % 12 } else { piece_idx };
+            let piece_base = bucket_base + pov_piece_idx * 64;
+
+            let mut to_add = cur_bb & !prev_bb;
+            while let Some(sq) = pop_lsb(&mut to_add) {
+                let pov_sq = if IS_BLACK { (sq ^ 56) ^ mirror_mask } else { sq ^ mirror_mask };
+                added[add_cnt] = piece_base + pov_sq;
+                add_cnt += 1;
+            }
+
+            let mut to_rem = prev_bb & !cur_bb;
+            while let Some(sq) = pop_lsb(&mut to_rem) {
+                let pov_sq = if IS_BLACK { (sq ^ 56) ^ mirror_mask } else { sq ^ mirror_mask };
+                removed[rem_cnt] = piece_base + pov_sq;
+                rem_cnt += 1;
+            }
+
+            entry.bitboards[piece_idx] = cur_bb;
+        }
+
+        Network::apply_batch_update(
+            &mut entry.acc,
+            Some(out_acc),
+            &nn.w1,
+            &added[..add_cnt],
+            &removed[..rem_cnt],
+        );
+    }
+}
+
 pub struct Network {
     w1: Vec<i16>,
     b1: Vec<i16>,
@@ -113,7 +250,10 @@ impl Network {
         let b2 = read_i16(OUTPUT_BUCKETS);
 
         let max_w2 = w2.iter().map(|&w| (w as i32).abs()).max().unwrap_or(0);
-        assert!(max_w2 <= 128, "w2 max|w|={max_w2} > 128 would overflow QA={QA} mullo_epi16!");
+        debug_assert!(
+            max_w2 <= 128,
+            "w2 max|w|={max_w2} > 128 would overflow QA={QA} mullo_epi16!"
+        );
 
         Network { w1, b1, w2, b2 }
     }
@@ -141,44 +281,286 @@ impl Network {
         bb_bucket * 768 + b_idx * 64 + b_sq
     }
 
-    pub fn build_acc_white(&self, board: &Board, wk_sq: usize) -> [i16; HL1] {
-        let mut acc = [0; HL1];
-        acc.copy_from_slice(&self.b1);
-        let bb = board.get_bb();
-        for (idx, &bitboard) in bb.iter().enumerate() {
-            let mut piece_bb = bitboard;
-            while let Some(sq) = pop_lsb(&mut piece_bb) {
-                let feat = Network::feature_w(idx, sq, wk_sq);
-                Network::apply_single_update(&mut acc, &self.w1, feat, false);
+    /// Applies all `added` and `removed` feature rows to `cache_acc` in a single pass.
+    /// When `out_acc` is `Some(dst)`, writes the updated values to `dst` as well.
+    pub fn apply_batch_update(
+        cache_acc: &mut [i16; HL1],
+        out_acc: Option<&mut [i16; HL1]>,
+        w: &[i16],
+        added: &[usize],
+        removed: &[usize],
+    ) {
+        if added.is_empty() && removed.is_empty() {
+            if let Some(out) = out_acc {
+                out.copy_from_slice(cache_acc);
             }
+            return;
         }
-        acc
+
+        let num_features = w.len() / HL1;
+        for &feat in added {
+            debug_assert!(feat < num_features, "added feature index {feat} out of bounds");
+        }
+        for &feat in removed {
+            debug_assert!(feat < num_features, "removed feature index {feat} out of bounds");
+        }
+
+        #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
+        unsafe {
+            Self::apply_batch_update_avx2(cache_acc, out_acc, w, added, removed);
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            Self::apply_batch_update_neon(cache_acc, out_acc, w, added, removed);
+        }
+
+        #[cfg(not(any(
+            all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
+            target_arch = "aarch64"
+        )))]
+        Self::apply_batch_update_scalar(cache_acc, out_acc, w, added, removed);
     }
 
-    pub fn build_acc_black(&self, board: &Board, bk_sq: usize) -> [i16; HL1] {
-        let mut acc = [0; HL1];
-        acc.copy_from_slice(&self.b1);
-        let bb = board.get_bb();
-        for (idx, &bitboard) in bb.iter().enumerate() {
-            let mut piece_bb = bitboard;
-            while let Some(sq) = pop_lsb(&mut piece_bb) {
-                let feat = Network::feature_b(idx, sq, bk_sq);
-                Network::apply_single_update(&mut acc, &self.w1, feat, false);
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
+    #[target_feature(enable = "avx2")]
+    unsafe fn apply_batch_update_avx2(
+        cache_acc: &mut [i16; HL1],
+        out_acc: Option<&mut [i16; HL1]>,
+        w: &[i16],
+        added: &[usize],
+        removed: &[usize],
+    ) {
+        unsafe {
+            let cache_ptr = cache_acc.as_mut_ptr();
+            let out_ptr = out_acc.map(|o| o.as_mut_ptr());
+            let w_base = w.as_ptr();
+
+            let mut i = 0usize;
+            // 8 AVX2 registers = 128 i16s (256 bytes, 4 cache lines)
+            while i + 128 <= HL1 {
+                let mut r0 = _mm256_loadu_si256(cache_ptr.add(i) as *const __m256i);
+                let mut r1 = _mm256_loadu_si256(cache_ptr.add(i + 16) as *const __m256i);
+                let mut r2 = _mm256_loadu_si256(cache_ptr.add(i + 32) as *const __m256i);
+                let mut r3 = _mm256_loadu_si256(cache_ptr.add(i + 48) as *const __m256i);
+                let mut r4 = _mm256_loadu_si256(cache_ptr.add(i + 64) as *const __m256i);
+                let mut r5 = _mm256_loadu_si256(cache_ptr.add(i + 80) as *const __m256i);
+                let mut r6 = _mm256_loadu_si256(cache_ptr.add(i + 96) as *const __m256i);
+                let mut r7 = _mm256_loadu_si256(cache_ptr.add(i + 112) as *const __m256i);
+
+                for &feat in added {
+                    let wp = w_base.add(feat * HL1 + i);
+                    r0 = _mm256_add_epi16(r0, _mm256_loadu_si256(wp as *const __m256i));
+                    r1 = _mm256_add_epi16(r1, _mm256_loadu_si256(wp.add(16) as *const __m256i));
+                    r2 = _mm256_add_epi16(r2, _mm256_loadu_si256(wp.add(32) as *const __m256i));
+                    r3 = _mm256_add_epi16(r3, _mm256_loadu_si256(wp.add(48) as *const __m256i));
+                    r4 = _mm256_add_epi16(r4, _mm256_loadu_si256(wp.add(64) as *const __m256i));
+                    r5 = _mm256_add_epi16(r5, _mm256_loadu_si256(wp.add(80) as *const __m256i));
+                    r6 = _mm256_add_epi16(r6, _mm256_loadu_si256(wp.add(96) as *const __m256i));
+                    r7 = _mm256_add_epi16(r7, _mm256_loadu_si256(wp.add(112) as *const __m256i));
+                }
+
+                for &feat in removed {
+                    let wp = w_base.add(feat * HL1 + i);
+                    r0 = _mm256_sub_epi16(r0, _mm256_loadu_si256(wp as *const __m256i));
+                    r1 = _mm256_sub_epi16(r1, _mm256_loadu_si256(wp.add(16) as *const __m256i));
+                    r2 = _mm256_sub_epi16(r2, _mm256_loadu_si256(wp.add(32) as *const __m256i));
+                    r3 = _mm256_sub_epi16(r3, _mm256_loadu_si256(wp.add(48) as *const __m256i));
+                    r4 = _mm256_sub_epi16(r4, _mm256_loadu_si256(wp.add(64) as *const __m256i));
+                    r5 = _mm256_sub_epi16(r5, _mm256_loadu_si256(wp.add(80) as *const __m256i));
+                    r6 = _mm256_sub_epi16(r6, _mm256_loadu_si256(wp.add(96) as *const __m256i));
+                    r7 = _mm256_sub_epi16(r7, _mm256_loadu_si256(wp.add(112) as *const __m256i));
+                }
+
+                _mm256_storeu_si256(cache_ptr.add(i) as *mut __m256i, r0);
+                _mm256_storeu_si256(cache_ptr.add(i + 16) as *mut __m256i, r1);
+                _mm256_storeu_si256(cache_ptr.add(i + 32) as *mut __m256i, r2);
+                _mm256_storeu_si256(cache_ptr.add(i + 48) as *mut __m256i, r3);
+                _mm256_storeu_si256(cache_ptr.add(i + 64) as *mut __m256i, r4);
+                _mm256_storeu_si256(cache_ptr.add(i + 80) as *mut __m256i, r5);
+                _mm256_storeu_si256(cache_ptr.add(i + 96) as *mut __m256i, r6);
+                _mm256_storeu_si256(cache_ptr.add(i + 112) as *mut __m256i, r7);
+
+                if let Some(op) = out_ptr {
+                    _mm256_storeu_si256(op.add(i) as *mut __m256i, r0);
+                    _mm256_storeu_si256(op.add(i + 16) as *mut __m256i, r1);
+                    _mm256_storeu_si256(op.add(i + 32) as *mut __m256i, r2);
+                    _mm256_storeu_si256(op.add(i + 48) as *mut __m256i, r3);
+                    _mm256_storeu_si256(op.add(i + 64) as *mut __m256i, r4);
+                    _mm256_storeu_si256(op.add(i + 80) as *mut __m256i, r5);
+                    _mm256_storeu_si256(op.add(i + 96) as *mut __m256i, r6);
+                    _mm256_storeu_si256(op.add(i + 112) as *mut __m256i, r7);
+                }
+
+                i += 128;
+            }
+
+            while i + 16 <= HL1 {
+                let mut r = _mm256_loadu_si256(cache_ptr.add(i) as *const __m256i);
+                for &feat in added {
+                    r = _mm256_add_epi16(
+                        r,
+                        _mm256_loadu_si256(w_base.add(feat * HL1 + i) as *const __m256i),
+                    );
+                }
+                for &feat in removed {
+                    r = _mm256_sub_epi16(
+                        r,
+                        _mm256_loadu_si256(w_base.add(feat * HL1 + i) as *const __m256i),
+                    );
+                }
+                _mm256_storeu_si256(cache_ptr.add(i) as *mut __m256i, r);
+                if let Some(op) = out_ptr {
+                    _mm256_storeu_si256(op.add(i) as *mut __m256i, r);
+                }
+                i += 16;
+            }
+
+            while i < HL1 {
+                let mut val = *cache_ptr.add(i);
+                for &feat in added {
+                    val = val.wrapping_add(*w_base.add(feat * HL1 + i));
+                }
+                for &feat in removed {
+                    val = val.wrapping_sub(*w_base.add(feat * HL1 + i));
+                }
+                *cache_ptr.add(i) = val;
+                if let Some(op) = out_ptr {
+                    *op.add(i) = val;
+                }
+                i += 1;
             }
         }
-        acc
     }
 
-    pub fn build_acc(&self, board: &Board) -> [[i16; HL1]; 2] {
-        let mut wk_bb = board.bb(Piece::WHITE | Piece::KING);
-        let mut bk_bb = board.bb(Piece::BLACK | Piece::KING);
-        let wk_sq = pop_lsb(&mut wk_bb).expect("No king present!");
-        let bk_sq = pop_lsb(&mut bk_bb).expect("No king present!");
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn apply_batch_update_neon(
+        cache_acc: &mut [i16; HL1],
+        out_acc: Option<&mut [i16; HL1]>,
+        w: &[i16],
+        added: &[usize],
+        removed: &[usize],
+    ) {
+        unsafe {
+            let cache_ptr = cache_acc.as_mut_ptr();
+            let out_ptr = out_acc.map(|o| o.as_mut_ptr());
+            let w_base = w.as_ptr();
 
-        let mut acc = [[0; HL1]; 2];
-        acc[WHITE] = self.build_acc_white(board, wk_sq);
-        acc[BLACK] = self.build_acc_black(board, bk_sq);
-        acc
+            let mut i = 0usize;
+            // 8 NEON registers = 64 i16s (128 bytes, 2 cache lines)
+            while i + 64 <= HL1 {
+                let mut r0 = vld1q_s16(cache_ptr.add(i));
+                let mut r1 = vld1q_s16(cache_ptr.add(i + 8));
+                let mut r2 = vld1q_s16(cache_ptr.add(i + 16));
+                let mut r3 = vld1q_s16(cache_ptr.add(i + 24));
+                let mut r4 = vld1q_s16(cache_ptr.add(i + 32));
+                let mut r5 = vld1q_s16(cache_ptr.add(i + 40));
+                let mut r6 = vld1q_s16(cache_ptr.add(i + 48));
+                let mut r7 = vld1q_s16(cache_ptr.add(i + 56));
+
+                for &feat in added {
+                    let wp = w_base.add(feat * HL1 + i);
+                    r0 = vaddq_s16(r0, vld1q_s16(wp));
+                    r1 = vaddq_s16(r1, vld1q_s16(wp.add(8)));
+                    r2 = vaddq_s16(r2, vld1q_s16(wp.add(16)));
+                    r3 = vaddq_s16(r3, vld1q_s16(wp.add(24)));
+                    r4 = vaddq_s16(r4, vld1q_s16(wp.add(32)));
+                    r5 = vaddq_s16(r5, vld1q_s16(wp.add(40)));
+                    r6 = vaddq_s16(r6, vld1q_s16(wp.add(48)));
+                    r7 = vaddq_s16(r7, vld1q_s16(wp.add(56)));
+                }
+
+                for &feat in removed {
+                    let wp = w_base.add(feat * HL1 + i);
+                    r0 = vsubq_s16(r0, vld1q_s16(wp));
+                    r1 = vsubq_s16(r1, vld1q_s16(wp.add(8)));
+                    r2 = vsubq_s16(r2, vld1q_s16(wp.add(16)));
+                    r3 = vsubq_s16(r3, vld1q_s16(wp.add(24)));
+                    r4 = vsubq_s16(r4, vld1q_s16(wp.add(32)));
+                    r5 = vsubq_s16(r5, vld1q_s16(wp.add(40)));
+                    r6 = vsubq_s16(r6, vld1q_s16(wp.add(48)));
+                    r7 = vsubq_s16(r7, vld1q_s16(wp.add(56)));
+                }
+
+                vst1q_s16(cache_ptr.add(i), r0);
+                vst1q_s16(cache_ptr.add(i + 8), r1);
+                vst1q_s16(cache_ptr.add(i + 16), r2);
+                vst1q_s16(cache_ptr.add(i + 24), r3);
+                vst1q_s16(cache_ptr.add(i + 32), r4);
+                vst1q_s16(cache_ptr.add(i + 40), r5);
+                vst1q_s16(cache_ptr.add(i + 48), r6);
+                vst1q_s16(cache_ptr.add(i + 56), r7);
+
+                if let Some(op) = out_ptr {
+                    vst1q_s16(op.add(i), r0);
+                    vst1q_s16(op.add(i + 8), r1);
+                    vst1q_s16(op.add(i + 16), r2);
+                    vst1q_s16(op.add(i + 24), r3);
+                    vst1q_s16(op.add(i + 32), r4);
+                    vst1q_s16(op.add(i + 40), r5);
+                    vst1q_s16(op.add(i + 48), r6);
+                    vst1q_s16(op.add(i + 56), r7);
+                }
+
+                i += 64;
+            }
+
+            while i + 8 <= HL1 {
+                let mut r = vld1q_s16(cache_ptr.add(i));
+                for &feat in added {
+                    r = vaddq_s16(r, vld1q_s16(w_base.add(feat * HL1 + i)));
+                }
+                for &feat in removed {
+                    r = vsubq_s16(r, vld1q_s16(w_base.add(feat * HL1 + i)));
+                }
+                vst1q_s16(cache_ptr.add(i), r);
+                if let Some(op) = out_ptr {
+                    vst1q_s16(op.add(i), r);
+                }
+                i += 8;
+            }
+
+            while i < HL1 {
+                let mut val = *cache_ptr.add(i);
+                for &feat in added {
+                    val = val.wrapping_add(*w_base.add(feat * HL1 + i));
+                }
+                for &feat in removed {
+                    val = val.wrapping_sub(*w_base.add(feat * HL1 + i));
+                }
+                *cache_ptr.add(i) = val;
+                if let Some(op) = out_ptr {
+                    *op.add(i) = val;
+                }
+                i += 1;
+            }
+        }
+    }
+
+    #[cfg(not(any(
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
+        target_arch = "aarch64"
+    )))]
+    fn apply_batch_update_scalar(
+        cache_acc: &mut [i16; HL1],
+        out_acc: Option<&mut [i16; HL1]>,
+        w: &[i16],
+        added: &[usize],
+        removed: &[usize],
+    ) {
+        for i in 0..HL1 {
+            let mut val = cache_acc[i];
+            for &feat in added {
+                val = val.wrapping_add(w[feat * HL1 + i]);
+            }
+            for &feat in removed {
+                val = val.wrapping_sub(w[feat * HL1 + i]);
+            }
+            cache_acc[i] = val;
+        }
+        if let Some(out) = out_acc {
+            out.copy_from_slice(cache_acc);
+        }
     }
 
     #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
@@ -242,9 +624,9 @@ impl Network {
         let offset = feat * HL1;
         for i in 0..HL1 {
             if remove {
-                acc[i] -= w[offset + i];
+                acc[i] = acc[i].wrapping_sub(w[offset + i]);
             } else {
-                acc[i] += w[offset + i];
+                acc[i] = acc[i].wrapping_add(w[offset + i]);
             }
         }
     }
@@ -448,9 +830,6 @@ impl Engine {
             return;
         };
 
-        *self.accumulators.get_mut(ply + 1) = *self.accumulators.get(ply);
-        let acc = self.accumulators.get_mut(ply + 1);
-
         let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
 
         // Note: update_nnue is called AFTER make_move, so the piece is already at `to`
@@ -467,52 +846,67 @@ impl Engine {
         let mut do_full_w = false;
         let mut do_full_b = false;
 
-        // Check if king moved across the bucket
+        // Check if king moved across a bucket or horizontal mirror boundary
         if pt == Piece::KING {
-            let is_castle = (from as i32 - to as i32).abs() == 2;
+            let is_castle = matches!(flag, MoveFlag::KING_CASTLE | MoveFlag::QUEEN_CASTLE);
             if is_castle {
                 do_full_w = true;
                 do_full_b = true;
+            } else if side == Piece::WHITE {
+                if KING_BUCKETS[from] != KING_BUCKETS[to] || MIRROR_MASK[from] != MIRROR_MASK[to] {
+                    do_full_w = true;
+                }
             } else {
-                if side == Piece::WHITE {
-                    if KING_BUCKETS[from] != KING_BUCKETS[to]
-                        || MIRROR_MASK[from] != MIRROR_MASK[to]
-                    {
-                        do_full_w = true;
-                    }
-                } else {
-                    let o = from ^ 56;
-                    let n = to ^ 56;
-                    if KING_BUCKETS[o] != KING_BUCKETS[n] || MIRROR_MASK[o] != MIRROR_MASK[n] {
-                        do_full_b = true;
-                    }
+                let o = from ^ 56;
+                let n = to ^ 56;
+                if KING_BUCKETS[o] != KING_BUCKETS[n] || MIRROR_MASK[o] != MIRROR_MASK[n] {
+                    do_full_b = true;
                 }
             }
         }
 
-        // registering added and removed features for incremental update
-        let mut w_removed = [0usize; 3];
-        let mut b_removed = [0usize; 3];
-        let mut w_added = [0usize; 3];
-        let mut b_added = [0usize; 3];
+        // Only copy accumulator perspectives that will be updated incrementally
+        if !do_full_w && !do_full_b {
+            *self.accumulators.get_mut(ply + 1) = *self.accumulators.get(ply);
+        } else {
+            if !do_full_w {
+                let prev_w = self.accumulators.get(ply)[WHITE];
+                self.accumulators.get_mut(ply + 1)[WHITE] = prev_w;
+            }
+            if !do_full_b {
+                let prev_b = self.accumulators.get(ply)[BLACK];
+                self.accumulators.get_mut(ply + 1)[BLACK] = prev_b;
+            }
+        }
+
+        let acc = self.accumulators.get_mut(ply + 1);
+
+        if do_full_w && do_full_b {
+            self.finny_table.refresh_white(nn, &self.board, w_king, &mut acc[WHITE]);
+            self.finny_table.refresh_black(nn, &self.board, b_king, &mut acc[BLACK]);
+            return;
+        }
+
+        // Register added and removed features for incremental update(s)
+        let mut w_removed = [0usize; 2];
+        let mut b_removed = [0usize; 2];
+        let mut w_added = [0usize; 1];
+        let mut b_added = [0usize; 1];
         let mut r_cnt = 0;
         let mut a_cnt = 0;
 
         let piece_idx = Piece::to_idx(moved_piece);
+        let rem_idx = if flag.is_promo() { Piece::to_idx(Piece::PAWN | side) } else { piece_idx };
 
-        if flag.is_promo() {
-            let pawn_idx = Piece::to_idx(Piece::PAWN | side);
-            w_removed[r_cnt] = Network::feature_w(pawn_idx, from, w_king);
-            b_removed[r_cnt] = Network::feature_b(pawn_idx, from, b_king);
-            r_cnt += 1;
-        } else {
-            w_removed[r_cnt] = Network::feature_w(piece_idx, from, w_king);
-            b_removed[r_cnt] = Network::feature_b(piece_idx, from, b_king);
-            r_cnt += 1;
+        if !do_full_w {
+            w_removed[r_cnt] = Network::feature_w(rem_idx, from, w_king);
+            w_added[a_cnt] = Network::feature_w(piece_idx, to, w_king);
         }
-
-        w_added[a_cnt] = Network::feature_w(piece_idx, to, w_king);
-        b_added[a_cnt] = Network::feature_b(piece_idx, to, b_king);
+        if !do_full_b {
+            b_removed[r_cnt] = Network::feature_b(rem_idx, from, b_king);
+            b_added[a_cnt] = Network::feature_b(piece_idx, to, b_king);
+        }
+        r_cnt += 1;
         a_cnt += 1;
 
         if flag.is_capture() {
@@ -522,34 +916,38 @@ impl Engine {
                 to
             };
 
-            let cap_piece = undo.captured;
-            let cap_idx = Piece::to_idx(cap_piece);
-
-            w_removed[r_cnt] = Network::feature_w(cap_idx, cap_sq, w_king);
-            b_removed[r_cnt] = Network::feature_b(cap_idx, cap_sq, b_king);
+            let cap_idx = Piece::to_idx(undo.captured);
+            if !do_full_w {
+                w_removed[r_cnt] = Network::feature_w(cap_idx, cap_sq, w_king);
+            }
+            if !do_full_b {
+                b_removed[r_cnt] = Network::feature_b(cap_idx, cap_sq, b_king);
+            }
             r_cnt += 1;
         }
 
         if do_full_w {
-            acc[WHITE].copy_from_slice(&nn.build_acc_white(&self.board, w_king));
+            self.finny_table.refresh_white(nn, &self.board, w_king, &mut acc[WHITE]);
         } else {
-            for i in 0..a_cnt {
-                Network::apply_single_update(&mut acc[WHITE], &nn.w1, w_added[i], false);
-            }
-            for i in 0..r_cnt {
-                Network::apply_single_update(&mut acc[WHITE], &nn.w1, w_removed[i], true);
-            }
+            Network::apply_batch_update(
+                &mut acc[WHITE],
+                None,
+                &nn.w1,
+                &w_added[..a_cnt],
+                &w_removed[..r_cnt],
+            );
         }
 
         if do_full_b {
-            acc[BLACK].copy_from_slice(&nn.build_acc_black(&self.board, b_king));
+            self.finny_table.refresh_black(nn, &self.board, b_king, &mut acc[BLACK]);
         } else {
-            for i in 0..a_cnt {
-                Network::apply_single_update(&mut acc[BLACK], &nn.w1, b_added[i], false);
-            }
-            for i in 0..r_cnt {
-                Network::apply_single_update(&mut acc[BLACK], &nn.w1, b_removed[i], true);
-            }
+            Network::apply_batch_update(
+                &mut acc[BLACK],
+                None,
+                &nn.w1,
+                &b_added[..a_cnt],
+                &b_removed[..r_cnt],
+            );
         }
     }
 

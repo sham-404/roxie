@@ -5,9 +5,9 @@ use std::sync::{
 
 use crate::{
     board::Board,
-    r#const::{BLACK, MAX_PLY, WHITE},
+    r#const::MAX_PLY,
     items::{GameHistory, Move, Piece, PieceInfo},
-    network::{HL1, NETWORK},
+    network::{FinnyTable, HL1},
     param,
     search::{MAX_HISTORY, SearchInfo, SearchLimits},
     tt::TranspositionTable,
@@ -46,6 +46,7 @@ pub struct Engine {
     pub killers: Killers,
 
     pub accumulators: Accumulators,
+    pub finny_table: FinnyTable,
 
     pub thread_id: u16,
     // Shared States across all threads
@@ -73,6 +74,7 @@ impl Engine {
             killers: Killers::new(),
 
             accumulators: Accumulators::new(),
+            finny_table: FinnyTable::new(),
 
             thread_id: 0,
             shared: SharedState {
@@ -132,6 +134,7 @@ impl Engine {
             killers: Killers::new(),
 
             accumulators: Accumulators::new(),
+            finny_table: FinnyTable::new(),
 
             thread_id,
             shared: self.shared.clone(),
@@ -152,6 +155,8 @@ impl Engine {
         self.correction_history = CorrectionHistory::new();
         self.killers = Killers::new();
         self.accumulators = Accumulators::new();
+
+        // self.finny_table = FinnyTable::new();
 
         if self.thread_id == 0 {
             self.shared.reset();
@@ -470,13 +475,5 @@ impl Accumulators {
     #[inline(always)]
     pub fn get(&self, ply: usize) -> &[[i16; HL1]; 2] {
         &self.table[ply]
-    }
-
-    pub fn setup(&mut self, board: &Board) {
-        if let Some(nn) = NETWORK.get() {
-            let rebuild = nn.build_acc(board);
-            self.table[0][WHITE].copy_from_slice(&rebuild[WHITE]);
-            self.table[0][BLACK].copy_from_slice(&rebuild[BLACK]);
-        }
     }
 }
