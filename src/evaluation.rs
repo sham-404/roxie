@@ -5,7 +5,7 @@ use crate::{
     r#const::{BLACK, MATE_IN_MAX_PLY, WHITE},
     engine::Engine,
     items::Color,
-    network::{HL1, NETWORK},
+    network::NETWORK,
 };
 
 // const SCORE: [i32; 5] = [100, 320, 330, 500, 900];
@@ -132,20 +132,13 @@ fn scaled_score_for_50_mv_rule(board: &Board, score: i32) -> i32 {
 impl Engine {
     pub fn evaluate(&mut self, ply: usize) -> i16 {
         let nn = NETWORK.get().expect("Network is not initialized for some bizzare reasons");
-        let mut acc_for_eval = [0; HL1 * 2];
         let acc = self.accumulators.get(ply);
-        match self.board.side_to_move() {
-            Color::White => {
-                acc_for_eval[..HL1].copy_from_slice(&acc[WHITE]);
-                acc_for_eval[HL1..].copy_from_slice(&acc[BLACK]);
-            }
-            Color::Black => {
-                acc_for_eval[..HL1].copy_from_slice(&acc[BLACK]);
-                acc_for_eval[HL1..].copy_from_slice(&acc[WHITE]);
-            }
+        let (stm_acc, opp_acc) = match self.board.side_to_move() {
+            Color::White => (&acc[WHITE], &acc[BLACK]),
+            Color::Black => (&acc[BLACK], &acc[WHITE]),
         };
 
-        let score = nn.eval_with_acc(&acc_for_eval, self.board.piece_count()) as i32;
+        let score = nn.eval_with_acc(stm_acc, opp_acc, self.board.piece_count()) as i32;
         return scaled_score_for_50_mv_rule(&self.board, score) as i16;
     }
 }

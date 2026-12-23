@@ -638,10 +638,12 @@ impl Network {
         ((out * (SCALE as i64)) / (QAB as i64)) as f32
     }
 
-    pub fn eval_with_acc(&self, acc: &[i16], piece_count: usize) -> f32 {
+    pub fn eval_with_acc(&self, stm_acc: &[i16], opp_acc: &[i16], piece_count: usize) -> f32 {
         let ob = Network::output_bucket(piece_count);
         let w_offset = ob * HL1 * 2;
-        let dot = Network::screlu_dot(&acc[..HL1 * 2], &self.w2[w_offset..w_offset + HL1 * 2]);
+        let (w_stm, w_opp) = self.w2[w_offset..w_offset + HL1 * 2].split_at(HL1);
+        let dot = Network::screlu_dot(&stm_acc[..HL1], w_stm)
+            + Network::screlu_dot(&opp_acc[..HL1], w_opp);
         self.finalize_eval(dot, ob)
     }
 
