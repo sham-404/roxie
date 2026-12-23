@@ -2176,18 +2176,8 @@ impl Board {
 
     /// Filters the illegal moves from the MoveList
     pub fn filter_illegal(&mut self, moves: &mut MoveList) {
-        let mut last_legal_mv_idx: isize = -1;
         let (checkers, pinned) = self.checkers_and_pinned();
-
-        for idx in 0..moves.len() {
-            let mv = moves.moves[idx];
-
-            if self.is_legal_fast(mv, checkers, pinned) {
-                moves.moves[(last_legal_mv_idx + 1) as usize] = mv;
-                last_legal_mv_idx += 1;
-            }
-        }
-        moves.len = (last_legal_mv_idx + 1) as usize;
+        moves.retain(|mv| self.is_legal_fast(mv, checkers, pinned));
     }
 
     pub fn can_castle_kingside(&self, king_pos: usize, color: &Color) -> bool {

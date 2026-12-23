@@ -315,7 +315,7 @@ fn play_random_opening(engine: &mut Engine, random_plies: u8, rng: &mut Rng) -> 
             return false;
         }
         let idx = ((rng.rand64() as u128 * legal_moves.len() as u128) >> 64) as usize;
-        engine.make_mv(&legal_moves.moves[idx]);
+        engine.make_mv(&legal_moves.get_mv(idx));
     }
 
     engine.board.halfmove_clock() < 100

@@ -95,7 +95,7 @@ fn walk(board: &mut Board, depth: u32) {
     board.filter_illegal(&mut moves);
 
     for i in 0..moves.len() {
-        let mv = moves.moves[i];
+        let mv = moves.get_mv(i);
         let undo = board.make_move(&mv);
         walk(board, depth - 1);
         board.unmake_move(&mv, &undo);
@@ -126,7 +126,7 @@ fn king_hash_tracks_king_squares() {
     board.filter_illegal(&mut moves);
 
     for i in 0..moves.len() {
-        let mv = moves.moves[i];
+        let mv = moves.get_mv(i);
         let is_king_move = Piece::get_type(board.piece_on(mv.from())) == Piece::KING;
         let before = board.get_king_hash();
 

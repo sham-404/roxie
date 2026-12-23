@@ -1524,7 +1524,7 @@ pub fn probe_ab(board: &mut Board, mut alpha: i32, beta: i32, success: &mut i32)
     board.filter_illegal(&mut moves);
 
     for i in 0..moves.len() {
-        let mv = moves.moves[i];
+        let mv = moves.get_mv(i);
         let undo = board.make_move(&mv);
 
         let mut ab_success = 1;
@@ -1563,7 +1563,7 @@ pub fn probe_wdl(board: &mut Board, success: &mut i32) -> i32 {
     let mut best_ep = -3;
 
     for i in 0..moves.len() {
-        let mv = moves.moves[i];
+        let mv = moves.get_mv(i);
         let undo = board.make_move(&mv);
 
         let mut ab_success = 1;
@@ -1611,7 +1611,7 @@ pub fn probe_wdl(board: &mut Board, success: &mut i32) -> i32 {
         let mut all_moves = board.gen_moves();
         board.filter_illegal(&mut all_moves);
         let has_other_move =
-            (0..all_moves.len()).any(|i| all_moves.moves[i].flag() != MoveFlag::EN_PASSANT);
+            (0..all_moves.len()).any(|i| all_moves.get_mv(i).flag() != MoveFlag::EN_PASSANT);
 
         if !has_other_move && !board.in_check() {
             *success = 2;
@@ -1641,7 +1641,7 @@ pub fn probe_dtz(board: &mut Board, success: &mut i32) -> i32 {
         board.filter_illegal(&mut moves);
 
         for i in 0..moves.len() {
-            let mv = moves.moves[i];
+            let mv = moves.get_mv(i);
             let piece = board.piece_on(mv.from());
             let is_capture = mv.flag().is_capture() || mv.flag() == MoveFlag::EN_PASSANT;
 
@@ -1675,7 +1675,7 @@ pub fn probe_dtz(board: &mut Board, success: &mut i32) -> i32 {
     board.filter_illegal(&mut moves);
 
     for i in 0..moves.len() {
-        let mv = moves.moves[i];
+        let mv = moves.get_mv(i);
         let piece = board.piece_on(mv.from());
         let is_capture = mv.flag().is_capture() || mv.flag() == MoveFlag::EN_PASSANT;
 
@@ -1738,7 +1738,7 @@ pub fn root_probe_dtz(
     }
 
     for i in 0..moves.len() {
-        let mv = moves.moves[i];
+        let mv = moves.get_mv(i);
 
         // Determine whether this move resets the fifty-move counter
         // BEFORE making the move.

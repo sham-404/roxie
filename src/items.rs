@@ -1,3 +1,5 @@
+use std::mem::MaybeUninit;
+
 use crate::board::Board;
 use crate::r#const::*;
 
@@ -295,52 +297,89 @@ impl Undo {
 const MAX_MOVES: usize = 256;
 #[derive(Debug)]
 pub struct MoveList {
-    pub moves: [Move; MAX_MOVES],
-    pub score: [i32; MAX_MOVES],
-    pub len: usize,
+    moves: [MaybeUninit<Move>; MAX_MOVES],
+    score: [MaybeUninit<i32>; MAX_MOVES],
+    len: usize,
 }
 
 impl MoveList {
     #[inline(always)]
     pub fn new() -> Self {
-        Self { moves: [Move::NULL; MAX_MOVES], score: [0i32; MAX_MOVES], len: 0 }
+        Self {
+            moves: [MaybeUninit::uninit(); MAX_MOVES],
+            score: [MaybeUninit::uninit(); MAX_MOVES],
+            len: 0,
+        }
     }
 
     #[inline(always)]
-    pub fn get(&self, idx: usize) -> Move {
-        self.moves[idx]
+    pub fn get_mv(&self, idx: usize) -> Move {
+        debug_assert!(self.len > idx);
+        unsafe { self.moves[idx].assume_init() }
+    }
+
+    #[inline(always)]
+    pub fn get_score(&self, idx: usize) -> i32 {
+        debug_assert!(self.len > idx);
+        unsafe { self.score[idx].assume_init() }
     }
 
     #[inline(always)]
     pub fn push_with_score(&mut self, mv: Move, score: i32) {
         debug_assert!(self.len < MAX_MOVES);
-        self.moves[self.len] = mv;
-        self.score[self.len] = score;
+        self.moves[self.len].write(mv);
+        self.score[self.len].write(score);
         self.len += 1;
     }
 
     #[inline(always)]
     pub fn push(&mut self, mv: Move) {
         debug_assert!(self.len < MAX_MOVES);
-        self.moves[self.len] = mv;
+        self.moves[self.len].write(mv);
         self.len += 1;
     }
 
-    pub fn pick_move(&mut self, start_idx: usize) -> Move {
-        let mut best_score = self.score[start_idx];
-        let mut best_idx = start_idx;
+    #[inline(always)]
+    pub fn set_score(&mut self, idx: usize, score: i32) {
+        debug_assert!(idx < self.len);
+        self.score[idx].write(score);
+    }
 
-        for i in (start_idx + 1)..self.len {
-            if self.score[i] > best_score {
-                best_score = self.score[i];
-                best_idx = i;
+    #[inline(always)]
+    pub fn retain(&mut self, mut keep: impl FnMut(Move) -> bool) {
+        let mut write = 0;
+        unsafe {
+            let moves = self.moves[0..self.len].assume_init_mut();
+            for read in 0..moves.len() {
+                let mv = moves[read];
+                if keep(mv) {
+                    moves[write] = mv;
+                    write += 1;
+                }
             }
         }
+        self.len = write;
+    }
 
-        self.moves.swap(start_idx, best_idx);
-        self.score.swap(start_idx, best_idx);
+    pub fn pick_move(&mut self, start_idx: usize) -> Move {
+        debug_assert!(start_idx < self.len);
+        unsafe {
+            let mut best_score = self.score[start_idx];
+            let mut best_idx = start_idx;
 
-        self.moves[start_idx]
+            for i in (start_idx + 1)..self.len {
+                let score = self.score[i].assume_init();
+                if score > best_score.assume_init() {
+                    best_score.write(score);
+                    best_idx = i;
+                }
+            }
+
+            self.moves.swap(start_idx, best_idx);
+            self.score.swap(start_idx, best_idx);
+
+            self.moves[start_idx].assume_init()
+        }
     }
 
     #[inline(always)]
@@ -359,7 +398,7 @@ impl MoveList {
 
     #[inline(always)]
     pub fn as_slice(&self) -> &[Move] {
-        &self.moves[..self.len]
+        unsafe { self.moves[..self.len].assume_init_ref() }
     }
 }
 

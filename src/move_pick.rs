@@ -247,7 +247,7 @@ pub struct MovePicker {
     prev4_piece: PieceInfo,
     qsearch_picker: bool,
 
-    moves: MoveList,
+    move_list: MoveList,
     mv_idx: usize,
 
     bad_captures: MoveList,
@@ -276,7 +276,7 @@ impl MovePicker {
             prev4_mv,
             prev4_piece,
             qsearch_picker,
-            moves: MoveList::new(),
+            move_list: MoveList::new(),
             mv_idx: 0,
             bad_captures: MoveList::new(),
         }
@@ -303,13 +303,13 @@ impl Engine {
                 }
 
                 Phase::GenerateTactical => {
-                    picker.moves = self.board.gen_tactical_moves();
+                    picker.move_list = self.board.gen_tactical_moves();
 
-                    for i in 0..picker.moves.len() {
+                    for i in 0..picker.move_list.len() {
                         let score = self
                             .board
-                            .score_tactical_move(picker.moves.get(i), &self.capture_history);
-                        picker.moves.score[i] = score;
+                            .score_tactical_move(picker.move_list.get_mv(i), &self.capture_history);
+                        picker.move_list.set_score(i, score);
                     }
 
                     picker.mv_idx = 0;
@@ -317,9 +317,9 @@ impl Engine {
                 }
 
                 Phase::GoodTactics => {
-                    while picker.mv_idx < picker.moves.len() {
-                        let mv = picker.moves.pick_move(picker.mv_idx);
-                        let score = picker.moves.score[picker.mv_idx]; // score is moved to the mv_idx
+                    while picker.mv_idx < picker.move_list.len() {
+                        let mv = picker.move_list.pick_move(picker.mv_idx);
+                        let score = picker.move_list.get_score(picker.mv_idx);
                         picker.mv_idx += 1;
 
                         if mv == picker.tt_move {
@@ -375,11 +375,11 @@ impl Engine {
 
                 Phase::GenerateQuiets => {
                     picker.mv_idx = 0;
-                    picker.moves = self.board.gen_quiet_moves();
+                    picker.move_list = self.board.gen_quiet_moves();
                     let stm = self.board.side_to_move().val();
 
-                    for i in 0..picker.moves.len() {
-                        let mv = picker.moves.get(i);
+                    for i in 0..picker.move_list.len() {
+                        let mv = picker.move_list.get_mv(i);
                         let mut score = self.board.score_quiet_move(mv);
                         let cur_piece = self.board.piece_on(mv.from());
 
@@ -405,7 +405,7 @@ impl Engine {
                             cur_piece,
                         ) as i32)
                             << param!(CONT_HIST_SHIFT_4);
-                        picker.moves.score[i] = score;
+                        picker.move_list.set_score(i, score);
                     }
 
                     picker.phase = Phase::Quiets;
@@ -413,8 +413,8 @@ impl Engine {
 
                 Phase::Quiets => {
                     let counter_mv = self.counter_moves.get(picker.prev_mv);
-                    while picker.mv_idx < picker.moves.len() {
-                        let mv = picker.moves.pick_move(picker.mv_idx);
+                    while picker.mv_idx < picker.move_list.len() {
+                        let mv = picker.move_list.pick_move(picker.mv_idx);
                         picker.mv_idx += 1;
 
                         if [
