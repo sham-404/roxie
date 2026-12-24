@@ -118,6 +118,26 @@ impl Engine {
 
         let (checkers, pinned) = self.board.checkers_and_pinned();
 
+        // updating eval history for root ply (ply = 0)
+        let root_eval = if checkers == 0 {
+            let base = self.evaluate(0);
+            let correction = self.correction_history.get(
+                self.board.side_to_move().val(),
+                self.board.get_pawn_hash(),
+                self.board.get_major_hash(),
+                self.board.get_non_pawn_hash(),
+                self.board.get_material_hash(),
+                self.board.get_king_hash(),
+            );
+            let corrected = (base as i32 + correction)
+                .clamp(-MATE as i32 + MAX_PLY as i32, MATE as i32 - MAX_PLY as i32)
+                as i16;
+            Some(corrected)
+        } else {
+            None
+        };
+        self.eval_history.update(root_eval, 0);
+
         // safety thing, grabbing a legal move at the start so that
         // search always returns a valid move
         let tt_move = if best_root_tb_mv != Move::NULL {
@@ -617,10 +637,10 @@ impl Engine {
         let material_hash = self.board.get_material_hash();
         let king_hash = self.board.get_king_hash();
         let is_non_pv = alpha + 1 == beta;
-        let base_eval = self.evaluate(ply as usize);
 
         // Static evaluation
-        let static_eval = if !in_check {
+        let (base_eval, static_eval) = if !in_check {
+            let base_eval = self.evaluate(ply as usize);
             let correction = self.correction_history.get(
                 stm_val,
                 pawn_hash,
@@ -631,21 +651,23 @@ impl Engine {
             );
 
             // Prevent correction from accidentally creating a fake mate score
-            (base_eval as i32 + correction)
+            let static_eval = (base_eval as i32 + correction)
                 .clamp(-MATE as i32 + MAX_PLY as i32, MATE as i32 - MAX_PLY as i32)
-                as i16
+                as i16;
+
+            (Some(base_eval), Some(static_eval))
         } else {
-            base_eval
+            (None, None)
         };
 
-        self.eval_history.update(static_eval, in_check, ply as usize);
-        let is_improving = self.eval_history.is_improving(static_eval, in_check, ply as usize);
+        self.eval_history.update(static_eval, ply as usize);
+        let is_improving = self.eval_history.is_improving(static_eval, ply as usize);
 
         //// Reverse Futility Pruning (Static Null Move Pruning) //
         let rfp_depth_limit =
             if is_improving { param!(RFP_DEPTH_IMP) } else { param!(RFP_DEPTH_NON) };
         if is_non_pv
-            && !in_check
+            && let Some(static_eval) = static_eval
             && depth <= rfp_depth_limit
             && beta.abs() < MATE_IN_MAX_PLY
             && excluded_move == Move::NULL
@@ -661,7 +683,10 @@ impl Engine {
 
         //// Razoring
         // Trigger only at very low depths when not in check
-        if depth <= param!(RAZOR_MAX_DEPTH) && !in_check && excluded_move == Move::NULL {
+        if depth <= param!(RAZOR_MAX_DEPTH)
+            && let Some(static_eval) = static_eval
+            && excluded_move == Move::NULL
+        {
             let razor_margin =
                 param!(RAZOR_MARGIN_BASE) + (depth as i16 * param!(RAZOR_MARGIN_PER_DEPTH));
 
@@ -865,7 +890,12 @@ impl Engine {
             // Futility Pruning //
             let fp_depth_limit =
                 if is_improving { param!(FUT_MAX_DEPTH_IMP) } else { param!(FUT_MAX_DEPTH_NON) };
-            if is_non_pv && depth < fp_depth_limit && mv_idx > 0 && is_quiet && !in_check {
+            if is_non_pv
+                && depth < fp_depth_limit
+                && mv_idx > 0
+                && is_quiet
+                && let Some(static_eval) = static_eval
+            {
                 // If static eval + margin can't even beat alpha,
                 // this quiet move is highly unlikely to change the node status.
 
@@ -1002,7 +1032,8 @@ impl Engine {
         if !self.get_abort()
             && best_move_this_node != Move::NULL
             && best_move_this_node.flag().is_quiet()
-            && !in_check
+            && let Some(static_eval) = static_eval
+            && let Some(base_eval) = base_eval
             && excluded_move == Move::NULL
             && max_eval.abs() < MATE_IN_MAX_PLY
         {
@@ -1157,11 +1188,10 @@ impl Engine {
         let material_hash = self.board.get_material_hash();
         let king_hash = self.board.get_king_hash();
 
-        let base_eval = self.evaluate(ply as usize);
-
         // stand_pat evaluation
 
         let mut stand_pat = if !in_check {
+            let base_eval = self.evaluate(ply as usize);
             // clamping the data to be between 32 centipawns
             let correction = self.correction_history.get(
                 stm_val,
@@ -1173,35 +1203,36 @@ impl Engine {
             );
 
             // Prevent correction from accidentally creating a fake mate score
-            (base_eval as i32 + correction)
+            let stand_pat = (base_eval as i32 + correction)
                 .clamp(-MATE as i32 + MAX_PLY as i32, MATE as i32 - MAX_PLY as i32)
-                as i16
+                as i16;
+            Some(stand_pat)
         } else {
-            base_eval
+            None
         };
 
         // Stand pat
-        if !in_check {
+        if let Some(stand_pat) = stand_pat.as_mut() {
             // Cap the stand_pat score using TT bounds
             if let Some(score) = tt_score {
-                if tt_flag == Some(TTFlag::UpperBound) && stand_pat > score {
-                    stand_pat = score;
+                if tt_flag == Some(TTFlag::UpperBound) && *stand_pat > score {
+                    *stand_pat = score;
                 }
-                if tt_flag == Some(TTFlag::LowerBound) && stand_pat < score {
-                    stand_pat = score;
+                if tt_flag == Some(TTFlag::LowerBound) && *stand_pat < score {
+                    *stand_pat = score;
                 }
             }
 
-            best_score = stand_pat;
+            best_score = *stand_pat;
 
             // beta cutoff
-            if stand_pat >= beta {
-                self.q_tt_store(TTFlag::LowerBound, stand_pat, tt_move, ply);
-                return stand_pat;
+            if *stand_pat >= beta {
+                self.q_tt_store(TTFlag::LowerBound, *stand_pat, tt_move, ply);
+                return *stand_pat;
             }
 
-            if stand_pat > alpha {
-                alpha = stand_pat;
+            if *stand_pat > alpha {
+                alpha = *stand_pat;
             }
         }
 
@@ -1224,7 +1255,9 @@ impl Engine {
 
         while let Some(mv) = self.pick_next_mv(&mut picker) {
             let gives_check = self.board.gives_check(mv);
-            if !in_check && !mv.flag().is_promo() {
+            if let Some(stand_pat) = stand_pat
+                && !mv.flag().is_promo()
+            {
                 // soft delta pruning (see pruning) //
                 if !gives_check && self.board.see(&mv) < 0 {
                     continue;
@@ -1319,7 +1352,7 @@ impl Engine {
         params: SearchParams,
         limits: &SearchLimits,
         info: &mut SearchInfo,
-        static_eval: i16,
+        static_eval: Option<i16>,
         in_check: bool,
         is_improving: bool,
         is_non_pv: bool,
@@ -1348,6 +1381,7 @@ impl Engine {
             && depth > nmp_depth_limit
             && excluded_move == Move::NULL
             && beta.abs() < MATE_IN_MAX_PLY
+            && let Some(static_eval) = static_eval
             && static_eval >= beta
             && !in_check
             && !in_nmp_endgame
@@ -1634,12 +1668,12 @@ impl Engine {
             }
 
             if success {
-                let base_eval = self.evaluate(ply as usize);
-
                 let tb_score = match wdl {
                     -2 => {
                         // Loss
                         // add a minor eval penalty so deeper losses look worse.
+
+                        let base_eval = self.evaluate(ply as usize);
                         let eval_penalty = (base_eval / 128).clamp(-50, 50) as i16;
                         -TB_WIN + ply as i16 + eval_penalty
                     }
@@ -1650,6 +1684,7 @@ impl Engine {
                         // Win
                         // add eval_bonus to force the engine to push toward the corner/mate
                         // instead of shuffling endlessly
+                        let base_eval = self.evaluate(ply as usize);
                         let eval_bonus = (base_eval / 128).clamp(0, 50) as i16;
                         TB_WIN - ply as i16 + eval_bonus
                     }

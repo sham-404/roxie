@@ -294,42 +294,40 @@ impl ContinuationHistory {
 }
 
 pub struct EvalHistory {
-    evals: [i16; MAX_PLY],
-    checks: [bool; MAX_PLY],
+    evals: [Option<i16>; MAX_PLY],
 }
 
 impl EvalHistory {
     pub fn new() -> Self {
-        Self { evals: [0; MAX_PLY], checks: [false; MAX_PLY] }
+        Self { evals: [None; MAX_PLY] }
     }
 
     #[inline(always)]
-    pub fn update(&mut self, score: i16, in_check: bool, ply: usize) {
-        self.evals[ply] = score;
-        self.checks[ply] = in_check;
+    pub fn update(&mut self, eval: Option<i16>, ply: usize) {
+        self.evals[ply] = eval;
     }
 
     #[inline(always)]
-    pub fn is_improving(&self, current_eval: i16, in_check: bool, ply: usize) -> bool {
-        if in_check {
+    pub fn is_improving(&self, current_eval: Option<i16>, ply: usize) -> bool {
+        let Some(curr) = current_eval else {
             return false;
-        }
+        };
 
         if ply >= 2 {
-            let mut past_ply = ply - 2;
+            let past_ply = ply - 2;
 
-            // If we were in check last turn, then check the next previous round, (ply - 4)
-            if past_ply >= 2 && self.checks[past_ply] {
-                past_ply -= 2;
+            if let Some(past) = self.evals[past_ply] {
+                return curr > past;
             }
 
-            if self.checks[past_ply] {
-                return true;
+            if past_ply >= 2
+                && let Some(past) = self.evals[past_ply - 2]
+            {
+                return curr > past;
             }
-            return current_eval > self.evals[past_ply];
         }
 
-        true // true for first 2 plies btw
+        true
     }
 }
 
