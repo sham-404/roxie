@@ -323,6 +323,9 @@ impl EvalHistory {
                 past_ply -= 2;
             }
 
+            if self.checks[past_ply] {
+                return true;
+            }
             return current_eval > self.evals[past_ply];
         }
 
