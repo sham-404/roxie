@@ -4,7 +4,7 @@ use crate::{
         BLACK_PAWN_ATTACKS, INF, KING_ATTACKS, KNIGHT_ATTACKS, MATE, MATE_IN_MAX_PLY, MAX_PLY,
         TB_WIN, TB_WIN_IN_MAX_PLY, VALUE_ZERO, WHITE_PAWN_ATTACKS,
     },
-    engine::{CORR_GRAIN, Engine, Killers, SharedState},
+    engine::{CORR_GRAIN, Engine, Killers, SharedState, StaticEval},
     items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo, Undo},
     magics::{get_bishop_move_bits, get_rook_move_bits},
     move_pick::MovePicker,
@@ -132,9 +132,9 @@ impl Engine {
             let corrected = (base as i32 + correction)
                 .clamp(-MATE as i32 + MAX_PLY as i32, MATE as i32 - MAX_PLY as i32)
                 as i16;
-            Some(corrected)
+            StaticEval::Score(corrected)
         } else {
-            None
+            StaticEval::InCheck
         };
         self.eval_history.update(root_eval, 0);
 
@@ -655,9 +655,9 @@ impl Engine {
                 .clamp(-MATE as i32 + MAX_PLY as i32, MATE as i32 - MAX_PLY as i32)
                 as i16;
 
-            (Some(base_eval), Some(static_eval))
+            (StaticEval::Score(base_eval), StaticEval::Score(static_eval))
         } else {
-            (None, None)
+            (StaticEval::InCheck, StaticEval::InCheck)
         };
 
         self.eval_history.update(static_eval, ply as usize);
@@ -667,7 +667,7 @@ impl Engine {
         let rfp_depth_limit =
             if is_improving { param!(RFP_DEPTH_IMP) } else { param!(RFP_DEPTH_NON) };
         if is_non_pv
-            && let Some(static_eval) = static_eval
+            && let StaticEval::Score(static_eval) = static_eval
             && depth <= rfp_depth_limit
             && beta.abs() < MATE_IN_MAX_PLY
             && excluded_move == Move::NULL
@@ -684,7 +684,7 @@ impl Engine {
         //// Razoring
         // Trigger only at very low depths when not in check
         if depth <= param!(RAZOR_MAX_DEPTH)
-            && let Some(static_eval) = static_eval
+            && let StaticEval::Score(static_eval) = static_eval
             && excluded_move == Move::NULL
         {
             let razor_margin =
@@ -743,7 +743,6 @@ impl Engine {
             limits,
             info,
             static_eval,
-            in_check,
             is_improving,
             is_non_pv,
         ) {
@@ -894,7 +893,7 @@ impl Engine {
                 && depth < fp_depth_limit
                 && mv_idx > 0
                 && is_quiet
-                && let Some(static_eval) = static_eval
+                && let StaticEval::Score(static_eval) = static_eval
             {
                 // If static eval + margin can't even beat alpha,
                 // this quiet move is highly unlikely to change the node status.
@@ -1032,8 +1031,8 @@ impl Engine {
         if !self.get_abort()
             && best_move_this_node != Move::NULL
             && best_move_this_node.flag().is_quiet()
-            && let Some(static_eval) = static_eval
-            && let Some(base_eval) = base_eval
+            && let StaticEval::Score(static_eval) = static_eval
+            && let StaticEval::Score(base_eval) = base_eval
             && excluded_move == Move::NULL
             && max_eval.abs() < MATE_IN_MAX_PLY
         {
@@ -1352,8 +1351,7 @@ impl Engine {
         params: SearchParams,
         limits: &SearchLimits,
         info: &mut SearchInfo,
-        static_eval: Option<i16>,
-        in_check: bool,
+        static_eval: StaticEval,
         is_improving: bool,
         is_non_pv: bool,
     ) -> Option<i16> {
@@ -1381,9 +1379,8 @@ impl Engine {
             && depth > nmp_depth_limit
             && excluded_move == Move::NULL
             && beta.abs() < MATE_IN_MAX_PLY
-            && let Some(static_eval) = static_eval
+            && let StaticEval::Score(static_eval) = static_eval
             && static_eval >= beta
-            && !in_check
             && !in_nmp_endgame
         {
             let mut r = param!(NMP_REDUCE_BASE) + depth / param!(NMP_REDUCE_DIV);

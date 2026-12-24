@@ -293,35 +293,42 @@ impl ContinuationHistory {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum StaticEval {
+    Score(i16),
+    InCheck,
+    UnSet,
+}
+
 pub struct EvalHistory {
-    evals: [Option<i16>; MAX_PLY],
+    evals: [StaticEval; MAX_PLY],
 }
 
 impl EvalHistory {
     pub fn new() -> Self {
-        Self { evals: [None; MAX_PLY] }
+        Self { evals: [StaticEval::UnSet; MAX_PLY] }
     }
 
     #[inline(always)]
-    pub fn update(&mut self, eval: Option<i16>, ply: usize) {
+    pub fn update(&mut self, eval: StaticEval, ply: usize) {
         self.evals[ply] = eval;
     }
 
     #[inline(always)]
-    pub fn is_improving(&self, current_eval: Option<i16>, ply: usize) -> bool {
-        let Some(curr) = current_eval else {
+    pub fn is_improving(&self, current_eval: StaticEval, ply: usize) -> bool {
+        let StaticEval::Score(curr) = current_eval else {
             return false;
         };
 
         if ply >= 2 {
             let past_ply = ply - 2;
 
-            if let Some(past) = self.evals[past_ply] {
+            if let StaticEval::Score(past) = self.evals[past_ply] {
                 return curr > past;
             }
 
             if past_ply >= 2
-                && let Some(past) = self.evals[past_ply - 2]
+                && let StaticEval::Score(past) = self.evals[past_ply - 2]
             {
                 return curr > past;
             }
