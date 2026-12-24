@@ -38,7 +38,8 @@ fn main() {
 
     if let Some(cmd) = args.next() {
         if cmd == "bench" {
-            bench::run_bench();
+            let print = args.next() == Some("print".to_string());
+            bench::run_bench(print);
             return;
         }
     }

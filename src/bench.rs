@@ -49,26 +49,32 @@ pub const BENCH_FENS: &[&str] = &[
     "7k/7P/6K1/8/3B4/8/8/8 b - - 0 1",
 ];
 
-pub fn run_bench() {
+pub fn run_bench(print_flag: bool) {
     init_all();
     let mut engine = Engine::new();
     let mut total_nodes = 0u64;
     let mut ebf_sum = 0f64;
     let mut ebf_samples = 0u64;
     let depth = 12;
-    let start = std::time::Instant::now();
 
+    let start = std::time::Instant::now();
     for &fen in BENCH_FENS {
         engine.reset();
         engine.setup_pos(fen);
 
-        uci_print!("fen: {}", fen);
+        if print_flag {
+            uci_print!("fen: {}", fen);
+        }
         let res = engine.search_without_uci(&&SearchLimits::with_depth(depth), |info| {
-            info.print();
+            if print_flag {
+                info.print();
+            }
         });
 
-        uci_print!("bestmove {}", res.best_move.to_coord());
-        uci_print!();
+        if print_flag {
+            uci_print!("bestmove {}", res.best_move.to_coord());
+            uci_print!();
+        }
 
         total_nodes += res.nodes;
         if !res.is_mate() && res.depth > 0 {
