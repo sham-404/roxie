@@ -1,7 +1,6 @@
 use crate::{
     board::{Board, compute_king_hash, init_ray_tables},
     engine::CorrectionHistory,
-    evaluation::init_pesto_table,
     items::Piece,
     magics::init_magics,
     perft::perft,
@@ -15,7 +14,6 @@ static INIT: Once = Once::new();
 fn init_engine_tables() {
     INIT.call_once(|| {
         init_zobrist();
-        init_pesto_table();
         init_magics();
         init_lmr_table();
         init_ray_tables();

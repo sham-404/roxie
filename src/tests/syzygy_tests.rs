@@ -1,6 +1,5 @@
 use crate::{
     board::{Board, init_ray_tables},
-    evaluation::init_pesto_table,
     magics::init_magics,
     network::init_nn,
     search::init_lmr_table,
@@ -15,7 +14,6 @@ static INIT: Once = Once::new();
 fn init_engine_tables() {
     INIT.call_once(|| {
         init_zobrist();
-        init_pesto_table();
         init_magics();
         init_lmr_table();
         init_nn();

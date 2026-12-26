@@ -5,7 +5,6 @@ use crate::{
         WHITE_PAWN_ATTACKS,
     },
     engine::{CaptureHistory, Engine},
-    evaluation::MG_TABLE,
     items::{Color, Move, MoveFlag, MoveList, Piece, PieceInfo},
     magics::{get_bishop_move_bits, get_rook_move_bits},
     param,
@@ -25,23 +24,6 @@ enum Phase {
 }
 
 impl Board {
-    pub fn score_quiet_move(&self, mv: Move) -> i32 {
-        let from = mv.from();
-        let to = mv.to();
-
-        // Quiets and castles
-        let attacker = self.piece_on(from);
-        let p_idx = Piece::to_idx(attacker);
-
-        if let Some(mg_table) = MG_TABLE.get() {
-            let pst_delta = mg_table[p_idx][to] - mg_table[p_idx][from];
-
-            return QUIET_MV_MARGIN + pst_delta;
-        }
-
-        0
-    }
-
     pub fn score_tactical_move(&self, mv: Move, cap_hist: &CaptureHistory) -> i32 {
         let flag = mv.flag();
         let from = mv.from();
@@ -380,7 +362,7 @@ impl Engine {
 
                     for i in 0..picker.move_list.len() {
                         let mv = picker.move_list.get_mv(i);
-                        let mut score = self.board.score_quiet_move(mv);
+                        let mut score = QUIET_MV_MARGIN;
                         let cur_piece = self.board.piece_on(mv.from());
 
                         score += self.history.get(stm, mv.from(), mv.to()) << param!(HIST_SHIFT);
