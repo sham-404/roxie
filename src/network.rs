@@ -242,7 +242,7 @@ impl Accumulators {
                 let sw0 = &w1[s0..s0 + HL1];
                 let aw0 = &w1[a0..a0 + HL1];
                 for k in 0..HL1 {
-                    dst[k] = src[k] - sw0[k] + aw0[k];
+                    dst[k] = src[k].wrapping_sub(sw0[k]).wrapping_add(aw0[k]);
                 }
             }
             (2, 1) => {
@@ -266,7 +266,7 @@ impl Accumulators {
                 ) * HL1;
                 let (sw0, sw1, aw0) = (&w1[s0..s0 + HL1], &w1[s1..s1 + HL1], &w1[a0..a0 + HL1]);
                 for k in 0..HL1 {
-                    dst[k] = src[k] - sw0[k] - sw1[k] + aw0[k];
+                    dst[k] = src[k].wrapping_sub(sw0[k]).wrapping_sub(sw1[k]).wrapping_add(aw0[k]);
                 }
             }
             (2, 2) => {
@@ -297,7 +297,11 @@ impl Accumulators {
                 let (sw0, sw1) = (&w1[s0..s0 + HL1], &w1[s1..s1 + HL1]);
                 let (aw0, aw1) = (&w1[a0..a0 + HL1], &w1[a1..a1 + HL1]);
                 for k in 0..HL1 {
-                    dst[k] = src[k] - sw0[k] - sw1[k] + aw0[k] + aw1[k];
+                    dst[k] = src[k]
+                        .wrapping_sub(sw0[k])
+                        .wrapping_sub(sw1[k])
+                        .wrapping_add(aw0[k])
+                        .wrapping_add(aw1[k]);
                 }
             }
             _ => unreachable!("Unexpected DirtyPiece counts"),
