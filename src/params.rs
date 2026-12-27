@@ -297,12 +297,12 @@ macro_rules! define_tunables {
 
 define_tunables! {
     // Aspiration Windows
-    ASP_DELTA_0: i32 = 39, 1, 200;
+    ASP_DELTA_0: i32 = 34, 1, 200;
     ASP_DELTA_1: i32 = 10, 1, 200;
     ASP_DELTA_2: i32 = 28, 1, 200;
     ASP_DELTA_3: i32 = 70, 1, 200;
     ASP_MIN_DEPTH: u16 = 2, 0, 12;
-    ASP_FACTOR_PCT: f32 = 1.94, 1.0, 4.0;
+    ASP_FACTOR_PCT: f32 = 1.76, 1.0, 4.0;
 
     // Internal Iterative Deepening
     IID_MIN_DEPTH: u16 = 7, 1, 20;
@@ -311,13 +311,13 @@ define_tunables! {
     // Reverse Futility Pruning (RFP)
     RFP_DEPTH_IMP: u16 = 3, 1, 10;
     RFP_DEPTH_NON: u16 = 2, 1, 10;
-    RFP_MARGIN_BASE: i16 = 19, 0, 300;
-    RFP_MARGIN_IMP: i16 = 3, -100, 100;
+    RFP_MARGIN_BASE: i16 = 15, 0, 300;
+    RFP_MARGIN_IMP: i16 = 0, -100, 100;
 
     // Razoring
     RAZOR_MAX_DEPTH: u16 = 1, 0, 10;
-    RAZOR_MARGIN_BASE: i16 = 283, 0, 1000;
-    RAZOR_MARGIN_PER_DEPTH: i16 = 77, 0, 500;
+    RAZOR_MARGIN_BASE: i16 = 307, 0, 1000;
+    RAZOR_MARGIN_PER_DEPTH: i16 = 76, 0, 500;
 
     // Null Move Pruning (NMP)
     NMP_MIN_DEPTH_IMP: u16 = 2, 0, 10;
@@ -329,7 +329,7 @@ define_tunables! {
 
     // ProbCut
     PC_MIN_DEPTH: u16 = 5, 1, 15;
-    PC_MARGIN: i32 = 5, 0, 500;
+    PC_MARGIN: i32 = 17, 0, 500;
     PC_SPLIT_DEPTH: u16 = 9, 1, 30;
     PC_REDUCE_SMALL: u16 = 3, 0, 10;
     PC_REDUCE_LARGE: u16 = 3, 0, 10;
@@ -354,22 +354,22 @@ define_tunables! {
     // SEE Pruning
     SEE_PRUNE_MAX_DEPTH_IMP: u16 = 1, 0, 10;
     SEE_PRUNE_MAX_DEPTH_NON: u16 = 3, 0, 10;
-    SEE_MARGIN_BASE: i32 = 81, 0, 1000;
-    SEE_MARGIN_IMP: i32 = 16, 0, 500;
+    SEE_MARGIN_BASE: i32 = 61, 0, 1000;
+    SEE_MARGIN_IMP: i32 = 26, 0, 500;
 
     // Futility Pruning
     FUT_MAX_DEPTH_IMP: u16 = 5, 0, 20;
     FUT_MAX_DEPTH_NON: u16 = 8, 0, 20;
-    FUT_MARGIN_BASE: i16 = 69, 0, 500;
-    FUT_MARGIN_IMP: i16 = 2, 0, 200;
+    FUT_MARGIN_BASE: i16 = 82, 0, 500;
+    FUT_MARGIN_IMP: i16 = 3, 0, 200;
 
     // Late Move Reductions (LMR)
-    LMR_BASE_PCT: f64 = 1.29, 0.1, 5.0;
-    LMR_DIV_PCT: f64 = 2.45, 0.1, 10.0;
+    LMR_BASE_PCT: f64 = 1.32, 0.1, 5.0;
+    LMR_DIV_PCT: f64 = 2.05, 0.1, 10.0;
     LMR_MIN_DEPTH_IMP: u16 = 2, 0, 10;
     LMR_MIN_DEPTH_NON: u16 = 2, 0, 10;
     LMR_MIN_QUIET: usize = 1, 0, 20;
-    LMR_HIST_FACTOR: i32 = 8238, 1, 32768;
+    LMR_HIST_FACTOR: i32 = 7169, 1, 32768;
     LMR_HIST_CLAMP: i32 = 6, 0, 20;
     LMR_CONT_HIST_SHIFT: i32 = 2, 0, 8;
     LMR_NON_IMP_BONUS: i32 = 0, 0, 20;
@@ -378,11 +378,11 @@ define_tunables! {
     // History and Extensions
     CHECK_EXT_MAX: u8 = 0, 0, 4;
     HIST_BONUS_QUAD_FACTOR: i32 = 3, 0, 20;
-    HIST_BONUS_MAX: i32 = 400, 0, 2000;
+    HIST_BONUS_MAX: i32 = 409, 0, 2000;
 
     // Quiescence Search
-    Q_EP_GAIN: i16 = 77, 0, 500;
-    Q_DELTA_MARGIN: i16 = 148, 0, 500;
+    Q_EP_GAIN: i16 = 85, 0, 500;
+    Q_DELTA_MARGIN: i16 = 216, 0, 500;
 
     // Piece Values (SEE)
     SEE_PAWN: i32 = 96, 0, 1000;
