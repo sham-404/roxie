@@ -1,6 +1,9 @@
 mod corr_hash_test;
 mod syzygy_tests;
 
+use crate::r#const::{BLACK, WHITE};
+use crate::items::Color;
+use crate::network::{Accumulators, FinnyTable};
 use crate::{
     board::Board, engine::Engine, items::Move, network::NETWORK, perft::perft, search::SearchLimits,
 };
@@ -81,35 +84,85 @@ fn split_mv_gen() {
 }
 
 #[test]
-fn nn_eval() {
+fn nn_eval_correctness_with_acc() {
     init_all();
 
     let fens = [
-        "6k1/pp6/3p4/2p1p3/2P1P1q1/1P1P2pP/P5P1/5K2 w - - 0 31",
-        "6k1/pp6/3p4/2p1p3/2P1P1bq/1P1P2pP/P3Q1P1/5K2 w - - 0 30",
-        "6k1/pp6/3p4/2p1p3/2P1P1Qq/1P1P2pP/P5P1/5K2 b - - 0 30",
-        "2k4r/pp3pp1/3N1p2/2pP1P1p/b3r1P1/P1P4P/2P5/R1R3K1 b - - 0 22",
-        "6k1/pp6/3p4/2p1p3/2P1P1P1/1P1P2p1/P5P1/5K2 b - - 0 31",
+        // Full material (32 pcs, output bucket 7) & Kiwipete
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        // Bare kings (2 pcs, bucket 0), corners & flipped stm
+        "7k/8/8/8/8/8/8/K7 w - - 0 1",
+        "k7/8/8/8/8/8/8/7K b - - 0 1",
+        // Low endgame (3 pcs, bucket 0)
+        "8/8/8/8/4P3/8/4K3/7k b - - 0 1",
+        // Swapped king ranks (e8 vs e1 -> high king bucket 14)
+        "4K3/8/8/3r4/3R4/8/8/4k3 b - - 0 1",
+        // Double check (4 pcs, bucket 0)
+        "4k3/8/8/8/1b2r3/8/8/4K3 w - - 0 1",
+        // White en passant + opposite king mirroring (d1 vs e8, 5 pcs, bucket 0)
+        "4k3/8/8/2pPp3/8/8/8/3K4 w - c6 0 1",
+        // All 4 corners occupied + central kings (d6 vs e3, 6 pcs, bucket 1)
+        "r6r/8/3K4/8/8/4k3/8/R6R w - - 0 1",
+        // Different king buckets & mirrors (d4 vs g5, 6 pcs, bucket 1)
+        "8/8/8/6k1/3K4/2p2B2/1P4p1/8 w - - 0 1",
+        // Extreme material imbalance (6 queens vs bare king, 8 pcs, bucket 1)
+        "QQQ5/QQQ5/8/8/8/8/8/K4k2 b - - 0 1",
+        // Asymmetric kings & pins (10 pcs, bucket 2)
+        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        // Pending promotions on both sides (12 pcs, bucket 2)
+        "n1n5/PPPk4/8/8/8/8/4Kppp/5N1N b - - 0 1",
+        // Output bucket 3 (17 pcs)
+        "3r2k1/1p3pp1/p2q3p/8/3Q4/P1N4P/1P3PP1/4R1K1 w - - 0 24",
+        // Black en passant + 3 queens (21 pcs, bucket 4)
+        "r3k2r/1ppn3p/2q1q1n1/8/2q1Pp2/6R1/p1p2PPP/1R4K1 b kq e3 0 23",
+        // Output bucket 5 (24 pcs)
+        "2rq1rk1/pp3ppp/2n1pn2/8/3P4/2NB4/PP3PPP/R2QR1K1 b - - 0 14",
+        // Output bucket 6 (26 pcs) & Perft pos 5 (27 pcs)
+        "r2q1rk1/ppp2ppp/4b3/3pp3/3PP3/4B3/PPP2PPP/R2Q1RK1 w - - 0 10",
+        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
     ];
-    let nn = NETWORK.get().unwrap();
 
-    let mut time = 0;
+    let nn = NETWORK.get().unwrap();
+    let mut finny = FinnyTable::new();
+    let mut acc = Accumulators::new();
+
+    let mut eval_time = 0u128;
+    let mut acc_time = 0u128;
+
     for fen in fens {
         let board = Board::load_fen(fen);
+
         let start = Instant::now();
         let eval = nn.evaluate(&board);
-        let duration = start.elapsed();
-        let elapsed = duration.as_nanos();
+        let elapsed = start.elapsed().as_nanos();
+        eval_time += elapsed;
 
-        time += elapsed;
+        let acc_start = Instant::now();
+        acc.reset_root(nn, &board, &mut finny);
+        let (stm_acc, opp_acc) = if board.side_to_move() == Color::White {
+            (&acc.get(0)[WHITE], &acc.get(0)[BLACK])
+        } else {
+            (&acc.get(0)[BLACK], &acc.get(0)[WHITE])
+        };
+        let acc_eval = nn.eval_with_acc(stm_acc, opp_acc, board.piece_count());
+        let acc_elapsed = acc_start.elapsed().as_nanos();
+        acc_time += acc_elapsed;
 
-        println!("fen: {}", fen);
-        println!("roxie's nn eval: {}", eval);
-        println!("eval duration: {}ns", elapsed);
+        assert_eq!(
+            eval.to_bits(),
+            acc_eval.to_bits(),
+            "NNUE mismatch on fen: {fen} (evaluate={eval}, eval_with_acc={acc_eval})"
+        );
+
+        println!("fen: {fen}");
+        println!("  evaluate     : {eval} ({elapsed}ns)");
+        println!("  eval_with_acc: {acc_eval} ({acc_elapsed}ns)");
         println!();
     }
 
-    println!("Time taken: {}ns", time);
+    println!("Total evaluate time     : {eval_time}ns");
+    println!("Total eval_with_acc time: {acc_time}ns");
 }
 
 #[test]

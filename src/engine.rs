@@ -4,14 +4,7 @@ use std::sync::{
 };
 
 use crate::{
-    board::Board,
-    r#const::MAX_PLY,
-    items::{GameHistory, Move, Piece, PieceInfo},
-    network::{FinnyTable, HL1},
-    param,
-    search::{MAX_HISTORY, SearchInfo, SearchLimits},
-    tt::TranspositionTable,
-    uci_print,
+    board::Board, r#const::MAX_PLY, items::{GameHistory, Move, Piece, PieceInfo}, network::{Accumulators, FinnyTable}, param, search::{MAX_HISTORY, SearchInfo, SearchLimits}, tt::TranspositionTable, uci_print,
 };
 
 #[derive(Clone)]
@@ -462,26 +455,5 @@ impl CorrectionHistory {
         Self::blend(&mut self.non_pawn_table[stm][non_pawn_idx], err, weight);
         Self::blend(&mut self.material_table[stm][material_idx], err, weight);
         Self::blend(&mut self.king_table[stm][king_idx], err, weight);
-    }
-}
-
-pub struct Accumulators {
-    table: Box<[[[i16; HL1]; 2]; MAX_PLY]>,
-}
-
-impl Accumulators {
-    #[inline(always)]
-    pub fn new() -> Self {
-        Self { table: vec![[[0; HL1]; 2]; MAX_PLY].into_boxed_slice().try_into().unwrap() }
-    }
-
-    #[inline(always)]
-    pub fn get_mut(&mut self, ply: usize) -> &mut [[i16; HL1]; 2] {
-        &mut self.table[ply]
-    }
-
-    #[inline(always)]
-    pub fn get(&self, ply: usize) -> &[[i16; HL1]; 2] {
-        &self.table[ply]
     }
 }

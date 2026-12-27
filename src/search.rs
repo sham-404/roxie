@@ -86,7 +86,7 @@ impl Engine {
 
         self.killers = Killers::new();
         if let Some(nn) = NETWORK.get() {
-            self.finny_table.refresh_both(nn, &self.board, self.accumulators.get_mut(0));
+            self.accumulators.reset_root(nn, &self.board, &mut self.finny_table);
         }
 
         let mut last_complete_info = info.clone();

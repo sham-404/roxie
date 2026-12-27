@@ -8,7 +8,7 @@ use std::arch::aarch64::*;
 
 use crate::{
     board::{Board, pop_lsb},
-    r#const::{BLACK, WHITE},
+    r#const::{BLACK, MAX_PLY, WHITE},
     engine::Engine,
     items::{Color, Move, MoveFlag, Piece, Undo},
 };
@@ -82,6 +82,227 @@ pub fn init_nn() {
             Network::load(&mut reader)
         }
     });
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct DirtyPiece {
+    /// (piece_idx in 0..12, sq in 0..64)
+    pub subs: [(u8, u8); 2],
+    pub adds: [(u8, u8); 2],
+    pub num_subs: u8,
+    pub num_adds: u8,
+
+    /// WHITE: bool, BLACK: bool
+    pub refresh: [bool; 2],
+}
+
+pub struct Accumulators {
+    table: Box<[[[i16; HL1]; 2]; MAX_PLY]>,
+    computed: [[bool; 2]; MAX_PLY],
+    dirty: [DirtyPiece; MAX_PLY],
+}
+
+impl Accumulators {
+    pub fn new() -> Self {
+        Self {
+            table: vec![[[0; HL1]; 2]; MAX_PLY].into_boxed_slice().try_into().unwrap(),
+            computed: [[false; 2]; MAX_PLY],
+            dirty: [DirtyPiece::default(); MAX_PLY],
+        }
+    }
+
+    pub fn reset_root(&mut self, nn: &Network, board: &Board, finny: &mut FinnyTable) {
+        finny.refresh_both(nn, board, &mut self.table[0]);
+        self.computed[0] = [true, true];
+    }
+
+    #[inline(always)]
+    pub fn get(&self, ply: usize) -> &[[i16; HL1]; 2] {
+        &self.table[ply]
+    }
+
+    #[inline(always)]
+    pub fn push_dirty(&mut self, next_ply: usize, dirty: DirtyPiece) {
+        self.dirty[next_ply] = dirty;
+        self.computed[next_ply] = [false, false];
+    }
+
+    #[inline(always)]
+    pub fn push_null(&mut self, next_ply: usize) {
+        self.dirty[next_ply] = DirtyPiece::default();
+        self.computed[next_ply] = [false, false];
+    }
+
+    #[inline(always)]
+    pub fn ensure_updated(
+        &mut self,
+        ply: usize,
+        nn: &Network,
+        board: &Board,
+        finny: &mut FinnyTable,
+    ) {
+        if !self.computed[ply][WHITE] {
+            self.update_perspective::<false>(ply, nn, board, finny);
+        }
+        if !self.computed[ply][BLACK] {
+            self.update_perspective::<true>(ply, nn, board, finny);
+        }
+    }
+
+    fn update_perspective<const IS_BLACK: bool>(
+        &mut self,
+        ply: usize,
+        nn: &Network,
+        board: &Board,
+        finny: &mut FinnyTable,
+    ) {
+        let color = if IS_BLACK { BLACK } else { WHITE };
+
+        // Walk backward to a valid ancestor or a forced refresh.
+        let mut base = ply;
+        while !self.computed[base][color] {
+            if self.dirty[base].refresh[color] || base == 0 {
+                let mut k_bb =
+                    board.bb((if IS_BLACK { Piece::BLACK } else { Piece::WHITE }) | Piece::KING);
+                let k_sq = pop_lsb(&mut k_bb).expect("No king dummy");
+
+                if IS_BLACK {
+                    finny.refresh_black(nn, board, k_sq, &mut self.table[ply][BLACK]);
+                } else {
+                    finny.refresh_white(nn, board, k_sq, &mut self.table[ply][WHITE]);
+                }
+                self.computed[ply][color] = true;
+                return;
+            }
+            base -= 1;
+        }
+
+        // No refresh occurred in (base + 1)..=ply, so current king's bucket & mirror
+        // are identical across the entire range.
+        let mut k_bb = board.bb((if IS_BLACK { Piece::BLACK } else { Piece::WHITE }) | Piece::KING);
+        let k_sq = pop_lsb(&mut k_bb).expect("No king present!");
+        let k_sq_pov = if IS_BLACK { k_sq ^ 56 } else { k_sq };
+        let bucket_base = KING_BUCKETS[k_sq_pov] * 768;
+        let mirror_mask = MIRROR_MASK[k_sq_pov] as usize;
+
+        for i in (base + 1)..=ply {
+            let (left, right) = self.table.split_at_mut(i);
+            let src = &left[i - 1][color];
+            let dst = &mut right[0][color];
+
+            Self::apply_delta::<IS_BLACK>(
+                src,
+                dst,
+                &nn.w1,
+                &self.dirty[i],
+                bucket_base,
+                mirror_mask,
+            );
+            self.computed[i][color] = true;
+        }
+    }
+
+    #[inline(always)]
+    fn feature_index<const IS_BLACK: bool>(
+        piece_idx: u8,
+        sq: u8,
+        bucket_base: usize,
+        mirror_mask: usize,
+    ) -> usize {
+        let pov_piece = if IS_BLACK { (piece_idx as usize + 6) % 12 } else { piece_idx as usize };
+        let pov_sq =
+            if IS_BLACK { ((sq as usize) ^ 56) ^ mirror_mask } else { (sq as usize) ^ mirror_mask };
+        bucket_base + pov_piece * 64 + pov_sq
+    }
+
+    #[inline(always)]
+    fn apply_delta<const IS_BLACK: bool>(
+        src: &[i16; HL1],
+        dst: &mut [i16; HL1],
+        w1: &[i16],
+        d: &DirtyPiece,
+        bucket_base: usize,
+        mirror_mask: usize,
+    ) {
+        match (d.num_subs, d.num_adds) {
+            (0, 0) => dst.copy_from_slice(src), // null move
+            (1, 1) => {
+                let s0 = Self::feature_index::<IS_BLACK>(
+                    d.subs[0].0,
+                    d.subs[0].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let a0 = Self::feature_index::<IS_BLACK>(
+                    d.adds[0].0,
+                    d.adds[0].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let sw0 = &w1[s0..s0 + HL1];
+                let aw0 = &w1[a0..a0 + HL1];
+                for k in 0..HL1 {
+                    dst[k] = src[k] - sw0[k] + aw0[k];
+                }
+            }
+            (2, 1) => {
+                let s0 = Self::feature_index::<IS_BLACK>(
+                    d.subs[0].0,
+                    d.subs[0].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let s1 = Self::feature_index::<IS_BLACK>(
+                    d.subs[1].0,
+                    d.subs[1].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let a0 = Self::feature_index::<IS_BLACK>(
+                    d.adds[0].0,
+                    d.adds[0].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let (sw0, sw1, aw0) = (&w1[s0..s0 + HL1], &w1[s1..s1 + HL1], &w1[a0..a0 + HL1]);
+                for k in 0..HL1 {
+                    dst[k] = src[k] - sw0[k] - sw1[k] + aw0[k];
+                }
+            }
+            (2, 2) => {
+                let s0 = Self::feature_index::<IS_BLACK>(
+                    d.subs[0].0,
+                    d.subs[0].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let s1 = Self::feature_index::<IS_BLACK>(
+                    d.subs[1].0,
+                    d.subs[1].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let a0 = Self::feature_index::<IS_BLACK>(
+                    d.adds[0].0,
+                    d.adds[0].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let a1 = Self::feature_index::<IS_BLACK>(
+                    d.adds[1].0,
+                    d.adds[1].1,
+                    bucket_base,
+                    mirror_mask,
+                ) * HL1;
+                let (sw0, sw1) = (&w1[s0..s0 + HL1], &w1[s1..s1 + HL1]);
+                let (aw0, aw1) = (&w1[a0..a0 + HL1], &w1[a1..a1 + HL1]);
+                for k in 0..HL1 {
+                    dst[k] = src[k] - sw0[k] - sw1[k] + aw0[k] + aw1[k];
+                }
+            }
+            _ => unreachable!("Unexpected DirtyPiece counts"),
+        }
+    }
 }
 
 #[repr(C, align(64))]
@@ -262,23 +483,6 @@ impl Network {
     pub fn output_bucket(piece_count: usize) -> usize {
         const OUTPUT_DIVISOR: usize = 32usize.div_ceil(OUTPUT_BUCKETS);
         (piece_count.saturating_sub(2) / OUTPUT_DIVISOR).min(OUTPUT_BUCKETS - 1)
-    }
-
-    #[inline(always)]
-    pub fn feature_w(piece_idx: usize, sq: usize, wk_sq: usize) -> usize {
-        let wb = KING_BUCKETS[wk_sq];
-        let w_mask = MIRROR_MASK[wk_sq] as usize;
-        wb * 768 + piece_idx * 64 + (sq ^ w_mask)
-    }
-
-    #[inline(always)]
-    pub fn feature_b(piece_idx: usize, sq: usize, bk_sq: usize) -> usize {
-        let bk_sq_flip = bk_sq ^ 56;
-        let bb_bucket = KING_BUCKETS[bk_sq_flip];
-        let b_mask = MIRROR_MASK[bk_sq_flip] as usize;
-        let b_idx = (piece_idx + 6) % 12;
-        let b_sq = (sq ^ 56) ^ b_mask;
-        bb_bucket * 768 + b_idx * 64 + b_sq
     }
 
     /// Applies all `added` and `removed` feature rows to `cache_acc` in a single pass.
@@ -827,89 +1031,48 @@ impl Network {
 }
 
 impl Engine {
+    #[inline(always)]
     pub fn update_nnue(&mut self, mv: &Move, undo: &Undo, ply: usize) {
-        let Some(nn) = NETWORK.get() else {
-            return;
-        };
-
         let (from, to, flag) = (mv.from(), mv.to(), mv.flag());
 
-        // Note: update_nnue is called AFTER make_move, so the piece is already at `to`
+        // update_nnue is called AFTER make_move, so the piece is already at to
         let moved_piece = self.board.piece_on(to);
         let pt = Piece::get_type(moved_piece);
         let side = Piece::get_color(moved_piece);
 
-        // Fetch King squares safely directly from the bitboards
-        let w_king = pop_lsb(&mut self.board.bb(Piece::WHITE | Piece::KING))
-            .expect("Where is the king dude??");
-        let b_king = pop_lsb(&mut self.board.bb(Piece::BLACK | Piece::KING))
-            .expect("Where is the king dude??");
+        let mut dirty = DirtyPiece::default();
 
-        let mut do_full_w = false;
-        let mut do_full_b = false;
-
-        // Check if king moved across a bucket or horizontal mirror boundary
+        // Check if king castled or crossed a bucket / horizontal mirror boundary
         if pt == Piece::KING {
-            let is_castle = matches!(flag, MoveFlag::KING_CASTLE | MoveFlag::QUEEN_CASTLE);
-            if is_castle {
-                do_full_w = true;
-                do_full_b = true;
-            } else if side == Piece::WHITE {
+            if matches!(flag, MoveFlag::KING_CASTLE | MoveFlag::QUEEN_CASTLE) {
+                // Both perspectives refresh via FinnyTable, so subs/adds aren't needed
+                dirty.refresh = [true, true];
+                self.accumulators.push_dirty(ply + 1, dirty);
+                return;
+            }
+
+            if side == Piece::WHITE {
                 if KING_BUCKETS[from] != KING_BUCKETS[to] || MIRROR_MASK[from] != MIRROR_MASK[to] {
-                    do_full_w = true;
+                    dirty.refresh[WHITE] = true;
                 }
             } else {
                 let o = from ^ 56;
                 let n = to ^ 56;
                 if KING_BUCKETS[o] != KING_BUCKETS[n] || MIRROR_MASK[o] != MIRROR_MASK[n] {
-                    do_full_b = true;
+                    dirty.refresh[BLACK] = true;
                 }
             }
         }
 
-        // Only copy accumulator perspectives that will be updated incrementally
-        if !do_full_w && !do_full_b {
-            *self.accumulators.get_mut(ply + 1) = *self.accumulators.get(ply);
-        } else {
-            if !do_full_w {
-                let prev_w = self.accumulators.get(ply)[WHITE];
-                self.accumulators.get_mut(ply + 1)[WHITE] = prev_w;
-            }
-            if !do_full_b {
-                let prev_b = self.accumulators.get(ply)[BLACK];
-                self.accumulators.get_mut(ply + 1)[BLACK] = prev_b;
-            }
-        }
-
-        let acc = self.accumulators.get_mut(ply + 1);
-
-        if do_full_w && do_full_b {
-            self.finny_table.refresh_white(nn, &self.board, w_king, &mut acc[WHITE]);
-            self.finny_table.refresh_black(nn, &self.board, b_king, &mut acc[BLACK]);
-            return;
-        }
-
-        // Register added and removed features for incremental update(s)
-        let mut w_removed = [0usize; 2];
-        let mut b_removed = [0usize; 2];
-        let mut w_added = [0usize; 1];
-        let mut b_added = [0usize; 1];
-        let mut r_cnt = 0;
-        let mut a_cnt = 0;
-
+        // Keep subs/adds populated even if one side refreshes, so the other
+        // perspective can still update incrementally.
         let piece_idx = Piece::to_idx(moved_piece);
         let rem_idx = if flag.is_promo() { Piece::to_idx(Piece::PAWN | side) } else { piece_idx };
 
-        if !do_full_w {
-            w_removed[r_cnt] = Network::feature_w(rem_idx, from, w_king);
-            w_added[a_cnt] = Network::feature_w(piece_idx, to, w_king);
-        }
-        if !do_full_b {
-            b_removed[r_cnt] = Network::feature_b(rem_idx, from, b_king);
-            b_added[a_cnt] = Network::feature_b(piece_idx, to, b_king);
-        }
-        r_cnt += 1;
-        a_cnt += 1;
+        dirty.subs[0] = (rem_idx as u8, from as u8);
+        dirty.adds[0] = (piece_idx as u8, to as u8);
+        dirty.num_subs = 1;
+        dirty.num_adds = 1;
 
         if flag.is_capture() {
             let cap_sq = if flag == MoveFlag::EN_PASSANT {
@@ -918,42 +1081,15 @@ impl Engine {
                 to
             };
 
-            let cap_idx = Piece::to_idx(undo.captured);
-            if !do_full_w {
-                w_removed[r_cnt] = Network::feature_w(cap_idx, cap_sq, w_king);
-            }
-            if !do_full_b {
-                b_removed[r_cnt] = Network::feature_b(cap_idx, cap_sq, b_king);
-            }
-            r_cnt += 1;
+            dirty.subs[1] = (Piece::to_idx(undo.captured) as u8, cap_sq as u8);
+            dirty.num_subs = 2;
         }
 
-        if do_full_w {
-            self.finny_table.refresh_white(nn, &self.board, w_king, &mut acc[WHITE]);
-        } else {
-            Network::apply_batch_update(
-                &mut acc[WHITE],
-                None,
-                &nn.w1,
-                &w_added[..a_cnt],
-                &w_removed[..r_cnt],
-            );
-        }
-
-        if do_full_b {
-            self.finny_table.refresh_black(nn, &self.board, b_king, &mut acc[BLACK]);
-        } else {
-            Network::apply_batch_update(
-                &mut acc[BLACK],
-                None,
-                &nn.w1,
-                &b_added[..a_cnt],
-                &b_removed[..r_cnt],
-            );
-        }
+        self.accumulators.push_dirty(ply + 1, dirty);
     }
 
+    #[inline(always)]
     pub fn update_nnue_null_move(&mut self, ply: usize) {
-        *self.accumulators.get_mut(ply + 1) = *self.accumulators.get(ply);
+        self.accumulators.push_null(ply + 1);
     }
 }
