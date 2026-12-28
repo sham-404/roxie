@@ -3,7 +3,7 @@ mod syzygy_tests;
 
 use crate::r#const::{BLACK, WHITE};
 use crate::items::Color;
-use crate::network::{Accumulators, FinnyTable};
+use crate::network::Accumulators;
 use crate::{
     board::Board, engine::Engine, items::Move, network::NETWORK, perft::perft, search::SearchLimits,
 };
@@ -124,7 +124,6 @@ fn nn_eval_correctness_with_acc() {
     ];
 
     let nn = NETWORK.get().unwrap();
-    let mut finny = FinnyTable::new();
     let mut acc = Accumulators::new();
 
     let mut eval_time = 0u128;
@@ -139,7 +138,7 @@ fn nn_eval_correctness_with_acc() {
         eval_time += elapsed;
 
         let acc_start = Instant::now();
-        acc.reset_root(nn, &board, &mut finny);
+        acc.reset_root(nn, &board);
         let (stm_acc, opp_acc) = if board.side_to_move() == Color::White {
             (&acc.get(0)[WHITE], &acc.get(0)[BLACK])
         } else {

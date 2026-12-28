@@ -4,7 +4,14 @@ use std::sync::{
 };
 
 use crate::{
-    board::Board, r#const::MAX_PLY, items::{GameHistory, Move, Piece, PieceInfo}, network::{Accumulators, FinnyTable}, param, search::{MAX_HISTORY, SearchInfo, SearchLimits}, tt::TranspositionTable, uci_print,
+    board::Board,
+    r#const::MAX_PLY,
+    items::{GameHistory, Move, Piece, PieceInfo},
+    network::Accumulators,
+    param,
+    search::{MAX_HISTORY, SearchInfo, SearchLimits},
+    tt::TranspositionTable,
+    uci_print,
 };
 
 #[derive(Clone)]
@@ -39,7 +46,6 @@ pub struct Engine {
     pub killers: Killers,
 
     pub accumulators: Accumulators,
-    pub finny_table: FinnyTable,
 
     pub thread_id: u16,
     // Shared States across all threads
@@ -67,7 +73,6 @@ impl Engine {
             killers: Killers::new(),
 
             accumulators: Accumulators::new(),
-            finny_table: FinnyTable::new(),
 
             thread_id: 0,
             shared: SharedState {
@@ -127,7 +132,6 @@ impl Engine {
             killers: Killers::new(),
 
             accumulators: Accumulators::new(),
-            finny_table: FinnyTable::new(),
 
             thread_id,
             shared: self.shared.clone(),

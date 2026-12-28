@@ -28,7 +28,7 @@ fn scaled_score_for_50_mv_rule(board: &Board, score: i32) -> i32 {
 impl Engine {
     pub fn evaluate(&mut self, ply: usize) -> i16 {
         let nn = NETWORK.get().expect("Network is not initialized for some bizzare reasons");
-        self.accumulators.ensure_updated(ply, nn, &self.board, &mut self.finny_table);
+        self.accumulators.ensure_updated(ply, nn, &self.board);
         let acc = self.accumulators.get(ply);
         let (stm_acc, opp_acc) = match self.board.side_to_move() {
             Color::White => (&acc[WHITE], &acc[BLACK]),

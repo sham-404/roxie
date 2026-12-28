@@ -96,10 +96,13 @@ pub struct DirtyPiece {
     pub refresh: [bool; 2],
 }
 
+/// Accumulator needed for the whole search (one per search thread).
+/// used one accumulator for one [`Engine`] instance.
 pub struct Accumulators {
     table: Box<[[[i16; HL1]; 2]; MAX_PLY]>,
     computed: [[bool; 2]; MAX_PLY],
     dirty: [DirtyPiece; MAX_PLY],
+    finny_table: FinnyTable,
 }
 
 impl Accumulators {
@@ -108,11 +111,12 @@ impl Accumulators {
             table: vec![[[0; HL1]; 2]; MAX_PLY].into_boxed_slice().try_into().unwrap(),
             computed: [[false; 2]; MAX_PLY],
             dirty: [DirtyPiece::default(); MAX_PLY],
+            finny_table: FinnyTable::new(),
         }
     }
 
-    pub fn reset_root(&mut self, nn: &Network, board: &Board, finny: &mut FinnyTable) {
-        finny.refresh_both(nn, board, &mut self.table[0]);
+    pub fn reset_root(&mut self, nn: &Network, board: &Board) {
+        self.finny_table.refresh_both(nn, board, &mut self.table[0]);
         self.computed[0] = [true, true];
     }
 
@@ -134,18 +138,12 @@ impl Accumulators {
     }
 
     #[inline(always)]
-    pub fn ensure_updated(
-        &mut self,
-        ply: usize,
-        nn: &Network,
-        board: &Board,
-        finny: &mut FinnyTable,
-    ) {
+    pub fn ensure_updated(&mut self, ply: usize, nn: &Network, board: &Board) {
         if !self.computed[ply][WHITE] {
-            self.update_perspective::<false>(ply, nn, board, finny);
+            self.update_perspective::<false>(ply, nn, board);
         }
         if !self.computed[ply][BLACK] {
-            self.update_perspective::<true>(ply, nn, board, finny);
+            self.update_perspective::<true>(ply, nn, board);
         }
     }
 
@@ -154,7 +152,6 @@ impl Accumulators {
         ply: usize,
         nn: &Network,
         board: &Board,
-        finny: &mut FinnyTable,
     ) {
         let color = if IS_BLACK { BLACK } else { WHITE };
 
@@ -167,9 +164,9 @@ impl Accumulators {
                 let k_sq = pop_lsb(&mut k_bb).expect("No king dummy");
 
                 if IS_BLACK {
-                    finny.refresh_black(nn, board, k_sq, &mut self.table[ply][BLACK]);
+                    self.finny_table.refresh_black(nn, board, k_sq, &mut self.table[ply][BLACK]);
                 } else {
-                    finny.refresh_white(nn, board, k_sq, &mut self.table[ply][WHITE]);
+                    self.finny_table.refresh_white(nn, board, k_sq, &mut self.table[ply][WHITE]);
                 }
                 self.computed[ply][color] = true;
                 return;
@@ -439,13 +436,13 @@ impl Accumulators {
 }
 
 #[repr(C, align(64))]
-pub struct FinnyEntry {
+struct FinnyEntry {
     acc: [i16; HL1],
     bitboards: [u64; 12],
     initialized: bool,
 }
 
-pub struct FinnyTable {
+struct FinnyTable {
     entries: Box<[FinnyEntry; NUM_FINNY_ENTRIES]>,
 }
 
