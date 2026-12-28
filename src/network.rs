@@ -215,7 +215,6 @@ impl Accumulators {
         bucket_base + pov_piece * 64 + pov_sq
     }
 
-    #[inline(always)]
     fn apply_delta<const IS_BLACK: bool>(
         src: &[i16; HL1],
         dst: &mut [i16; HL1],
@@ -239,11 +238,7 @@ impl Accumulators {
                     bucket_base,
                     mirror_mask,
                 ) * HL1;
-                let sw0 = &w1[s0..s0 + HL1];
-                let aw0 = &w1[a0..a0 + HL1];
-                for k in 0..HL1 {
-                    dst[k] = src[k].wrapping_sub(sw0[k]).wrapping_add(aw0[k]);
-                }
+                Self::apply_delta_kernel(src, dst, [&w1[s0..(s0 + HL1)]], [&w1[a0..(a0 + HL1)]]);
             }
             (2, 1) => {
                 let s0 = Self::feature_index::<IS_BLACK>(
@@ -264,10 +259,12 @@ impl Accumulators {
                     bucket_base,
                     mirror_mask,
                 ) * HL1;
-                let (sw0, sw1, aw0) = (&w1[s0..s0 + HL1], &w1[s1..s1 + HL1], &w1[a0..a0 + HL1]);
-                for k in 0..HL1 {
-                    dst[k] = src[k].wrapping_sub(sw0[k]).wrapping_sub(sw1[k]).wrapping_add(aw0[k]);
-                }
+                Self::apply_delta_kernel(
+                    src,
+                    dst,
+                    [&w1[s0..(s0 + HL1)], &w1[s1..(s1 + HL1)]],
+                    [&w1[a0..(a0 + HL1)]],
+                );
             }
             (2, 2) => {
                 let s0 = Self::feature_index::<IS_BLACK>(
@@ -294,17 +291,149 @@ impl Accumulators {
                     bucket_base,
                     mirror_mask,
                 ) * HL1;
-                let (sw0, sw1) = (&w1[s0..s0 + HL1], &w1[s1..s1 + HL1]);
-                let (aw0, aw1) = (&w1[a0..a0 + HL1], &w1[a1..a1 + HL1]);
-                for k in 0..HL1 {
-                    dst[k] = src[k]
-                        .wrapping_sub(sw0[k])
-                        .wrapping_sub(sw1[k])
-                        .wrapping_add(aw0[k])
-                        .wrapping_add(aw1[k]);
-                }
+                Self::apply_delta_kernel(
+                    src,
+                    dst,
+                    [&w1[s0..(s0 + HL1)], &w1[s1..(s1 + HL1)]],
+                    [&w1[a0..(a0 + HL1)], &w1[a1..(a1 + HL1)]],
+                );
             }
             _ => unreachable!("Unexpected DirtyPiece counts"),
+        }
+    }
+
+    fn apply_delta_kernel<const SUBS: usize, const ADDS: usize>(
+        src: &[i16; HL1],
+        dst: &mut [i16; HL1],
+        subs: [&[i16]; SUBS],
+        adds: [&[i16]; ADDS],
+    ) {
+        for s in subs {
+            debug_assert!(s.len() >= HL1);
+        }
+        for a in adds {
+            debug_assert!(a.len() >= HL1);
+        }
+
+        #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
+        unsafe {
+            Self::apply_delta_avx2(src, dst, subs, adds);
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            Self::apply_delta_neon(src, dst, subs, adds);
+        }
+
+        #[cfg(not(any(
+            all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
+            target_arch = "aarch64"
+        )))]
+        Self::apply_delta_scalar(src, dst, subs, adds);
+    }
+
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"))]
+    #[target_feature(enable = "avx2")]
+    unsafe fn apply_delta_avx2<const SUBS: usize, const ADDS: usize>(
+        src: &[i16; HL1],
+        dst: &mut [i16; HL1],
+        subs: [&[i16]; SUBS],
+        adds: [&[i16]; ADDS],
+    ) {
+        unsafe {
+            let src_ptr = src.as_ptr();
+            let dst_ptr = dst.as_mut_ptr();
+            let sub_ptrs = subs.map(|s| s.as_ptr());
+            let add_ptrs = adds.map(|a| a.as_ptr());
+            let mut i = 0;
+
+            while i + 16 <= HL1 {
+                let mut v = _mm256_loadu_si256(src_ptr.add(i) as *const __m256i);
+                for s in sub_ptrs {
+                    let sv = _mm256_loadu_si256(s.add(i) as *const __m256i);
+                    v = _mm256_sub_epi16(v, sv);
+                }
+                for a in add_ptrs {
+                    let av = _mm256_loadu_si256(a.add(i) as *const __m256i);
+                    v = _mm256_add_epi16(v, av);
+                }
+                _mm256_storeu_si256(dst_ptr.add(i) as *mut __m256i, v);
+                i += 16;
+            }
+
+            while i < HL1 {
+                let mut v = *src_ptr.add(i);
+                for s in sub_ptrs {
+                    v = v.wrapping_sub(*s.add(i));
+                }
+                for a in add_ptrs {
+                    v = v.wrapping_add(*a.add(i));
+                }
+                *dst_ptr.add(i) = v;
+                i += 1;
+            }
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn apply_delta_neon<const SUBS: usize, const ADDS: usize>(
+        src: &[i16; HL1],
+        dst: &mut [i16; HL1],
+        subs: [&[i16]; SUBS],
+        adds: [&[i16]; ADDS],
+    ) {
+        unsafe {
+            let src_ptr = src.as_ptr();
+            let dst_ptr = dst.as_mut_ptr();
+            let sub_ptrs = subs.map(|s| s.as_ptr());
+            let add_ptrs = adds.map(|a| a.as_ptr());
+            let mut i = 0;
+
+            while i + 8 <= HL1 {
+                let mut v = vld1q_s16(src_ptr.add(i));
+                for s in sub_ptrs {
+                    v = vsubq_s16(v, vld1q_s16(s.add(i)));
+                }
+                for a in add_ptrs {
+                    v = vaddq_s16(v, vld1q_s16(a.add(i)));
+                }
+                vst1q_s16(dst_ptr.add(i), v);
+                i += 8;
+            }
+
+            while i < HL1 {
+                let mut v = *src_ptr.add(i);
+                for s in sub_ptrs {
+                    v = v.wrapping_sub(*s.add(i));
+                }
+                for a in add_ptrs {
+                    v = v.wrapping_add(*a.add(i));
+                }
+                *dst_ptr.add(i) = v;
+                i += 1;
+            }
+        }
+    }
+
+    #[cfg(not(any(
+        all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "avx2"),
+        target_arch = "aarch64"
+    )))]
+    fn apply_delta_scalar<const SUBS: usize, const ADDS: usize>(
+        src: &[i16; HL1],
+        dst: &mut [i16; HL1],
+        subs: [&[i16]; SUBS],
+        adds: [&[i16]; ADDS],
+    ) {
+        for i in 0..HL1 {
+            let mut v = src[i];
+            for s in subs {
+                v = v.wrapping_sub(s[i]);
+            }
+            for a in adds {
+                v = v.wrapping_add(a[i]);
+            }
+            dst[i] = v;
         }
     }
 }
