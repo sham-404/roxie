@@ -4,6 +4,32 @@ All notable changes to Roxie are documented in this file.
 
 ---
 
+### Unreleased
+
+### Added
+- Updated 8 bucketed 3MB nnue to a bigger, 16 bucketed, (1024*2) -> 8b nnue (~24MB)
+- Added data generation pipeline, which generates self play data in viriformat (.vf files).
+- `bench` command is added for engine.
+- cfg flag to embed-nnue into the binary, giving options to include or not include nnue directly to the binary
+- FinnyTables (Accumulator Cache Table) is added.
+- Defered forward pass by DirtyPiece tracking is implemented with simd 
+
+### Improved
+- Made helper search threads to persist the heuristics table across whole game (not initialized per ply as before).
+- Removed SearchStats, as it is not used anymore
+- is_non_pv condition checking for probcut.
+- singular extension improved
+- Removed acc copy_as_slice() calles and passed mut slice directly.
+- Uses MaybeUninit in MoveList to increase the speed
+- Removed pst delta addition from MG_TABLE in quiet move scoring
+- Skipped nnue eval for in_check nodes
+
+### Fixed
+- Checks for abort flag and return after unmake_mv() preventing stale heuristic table pollution.
+- EvalHistory bug fixed
+
+---
+
 ### v0.7.0
 
 ### Added
